@@ -193,7 +193,8 @@ cmd "cc 40 127"; cmd "cc 40 0"; sleep 0.6; cmd "cc 40 127"; cmd "cc 40 0"; sleep
 wait_for 3 '[ "$(field kit_shown)" = 1 ]' || bad "back to the Kit: '$(field kit_shown)'"
 
 # ---------------------------------------------------------------- a pad held + Sample: a take into pad 2
-press 118                                                   # (the sampler app: Manual mode)
+cmd "cc 51 127"; press 118; cmd "cc 51 0"                    # (Back held + Sample: the sampler app, Manual mode; batch 2:
+                                                            # Sample alone arms the Kit's recording)
 wait_for 3 '[ "$(field smp_shown)" = 1 ]' || bad "the sampler: shown '$(field smp_shown)'"
 set_ 1 2
 wait_for 3 '[ "$(field rec_mode)" = 3 ]' || bad "Manual: mode '$(field rec_mode)'"
@@ -273,7 +274,7 @@ wait_for 8 '[ "$(field kit_file)" = "Join 1+2.wav" ]' && [ "$(frames "$ED/Join 1
 sleep 1.3; shot; cp "$SIM/mr-screen.pbm" build/test-out/kit_joined.pbm
 # a take's To Kit, then Slice: the sampler's Takes, the take's actions, To Kit (the seventh), Slice
 tk=$(ls -t "$LIB"/2*/*.wav 2>/dev/null | head -1); tf=$(frames "$tk")
-press 118; sleep 0.4
+cmd "cc 51 127"; press 118; cmd "cc 51 0"; sleep 0.4          # (Back held + Sample: the sampler)
 jog 14 127; click; jog 3 127; jog 1 1; click; jog 1 1; sleep 0.4   # the Takes tab, its first row
 click; wait_for 3 '[ "$(field smp_scr)" = 1 ]' || bad "the take's actions: scr '$(field smp_scr)'"
 jog 6 1; click

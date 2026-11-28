@@ -4747,7 +4747,8 @@ typedef char loop_p_check[(int)LOOPER_P_N == (int)RFM_MOVE_LOOP_P_N && (int)LOOP
                           LOOPER_MK_ONE == RFM_MOVE_LOOP_MK_ONE && (int)LOOPER_L_N == (int)RFM_MOVE_LOOP_L_N &&
                           (int)LOOPER_SRC_N == (int)RFM_MOVE_LOOP_SRC_N && (int)LOOPER_Q_CLIP == (int)RFM_MOVE_LQ_CLIP &&
                           LOOPER_SLOTS == RFM_MOVE_LOOP_SLOTS && LOOPER_PEAKS == RFM_MOVE_LOOP_PEAKS &&
-                          LOOPER_RPEAKS == RFM_MOVE_LOOP_RPEAKS && (int)LOOPER_NOTHING == (int)RFM_MOVE_LOOP_NOTHING ? 1 : -1];
+                          LOOPER_RPEAKS == RFM_MOVE_LOOP_RPEAKS && (int)LOOPER_NOTHING == (int)RFM_MOVE_LOOP_NOTHING &&
+                          (int)LOOPER_CUT == (int)RFM_MOVE_LOOP_CUT ? 1 : -1];
 static void loop_action(const rfm_move_act_t *a)
 {
     const uint32_t fr = g_kit_adv && a->frame < FW_BLOCK ? a->frame : 0;

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**The musician's review, batch 2 (2026-11-27; LOOPER-SPEC "The musician's review, batch 2", KIT-SPEC's).** Record
+in Move's order: Sample arms, then a pad (a kit pad: a tap latches until the next pad or Sample, a hold until let go;
+a looper slot: from the bar, full or not); Back held + Sample opens the sampler anywhere, its Source untouched. The
+looper's slot pads follow session view's rules (a tap keeps a playing loop playing, a double click stops it; a loop
+held for its level or + Sample starts or stops nothing); Shift + a pad chooses silently. One Warp page in the kit and
+the looper (Warp, Sync / Steps, Pitch; Repitch ignores Pitch, old pitched Repitch loops load as Beats). A take's To
+Looper; loaded audio defaults to Warp Beats. The monitor follows only the In Level (the Loops strip's level and mute
+no longer silence it; its sends still apply). One Count-in for the looper and the sampler's Bars arm. Lane colours
+everywhere, the Loops page's lane marks, the Record page's lane. The step looper: steps aside for the kit's slicing,
+States and Trim; off when a project opens; Replace records the loop's own bars; a full lane does nothing (Full); its
+messages are icons; past 4 bars all keys red; Dub blocked with Source Loops; a recording cut at the 64 s spare is
+`LOOPER_CUT` ("Too Long"), a Dub past it Too Long. A lane Source Pads (tried). help.json: the Kit, Looper and Step
+Looper as short pages. Tests: looper_test 10 (the monitor, Repitch, the transport stopped mid-Dub, 16 bars at 59 BPM,
+a power cut mid-write), move_looper `t_b2_*`, move_kit.
+
 **The musician's review of the looper and the kit (2026-11-27; `AbletonMove/hf-review-20261127`; LOOPER-SPEC "The
 musician's review", KIT-SPEC "Recording into a pad").** A press up to a 16th after a bar line counts for that line:
 a recording starts on it (the frames since from a new preallocated pre-roll ring of every source) or ends on it, a

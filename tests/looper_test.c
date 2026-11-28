@@ -480,12 +480,13 @@ static int reads;
 static int16_t *fake_read(void *ctx, int place, uint32_t id, uint32_t fs, uint64_t max, uint32_t *frames, char *name,
                           int ncap, int *status)
 {
-    const uint32_t n = id == 3 ? (uint32_t)(88200 * 3.7) : 88200;
+    const uint32_t n = id == 3 ? (uint32_t)(88200 * 3.7) : id == 11 ? 70u * 44100u : 88200;   /* (11: 70 s, past the
+                                                         * 64 s spare: batch 2) */
     int16_t *p;
     uint32_t i;
     (void)ctx, (void)fs, (void)max;
     reads++;
-    if (place != 2 || (id != 1 && id != 3)) {
+    if (place != 2 || (id != 1 && id != 3 && id != 11)) {
         *status = LOOPER_MISSING;
         return NULL;
     }
@@ -870,6 +871,152 @@ static void t_proj(void)
     looper_project(L, PROJ);
 }
 
+/* ---- 10. (2026-11-27, the musician's review, batch 2) hf_looper_13: the monitor at its In Level only (the strip's
+ * level, pan and mute never touch it), into the strip's sends; hf_cross_6: Repitch ignores Pitch (the kit's rule: the
+ * fit sets the rate); hf_steplooper_15: the transport stopped mid-Dub (nothing layered while stopped, its file the
+ * frames before), a power cut during a Dub's write (the old file intact, nothing renamed, the slot as it was), a fixed
+ * 16 bars below 60 BPM (past the 64 s spare: kept cut, whole bars, not playing: LOOPER_CUT), a Dub on a sound past the
+ * spare (Too Long, not Nothing) */
+static int stopped_lanes(void)
+{
+    int i;
+    for (i = 0; i < LOOPER_LANES; i++)
+        looper_stop(L, i, LOOPER_Q_INSTANT, 0);
+    run_blocks(20);
+    return 1;
+}
+static void t_batch2(void)
+{
+    static int16_t m[2 * N], cap0[10 * 2 * N], cap1[10 * 2 * N];
+    const int sends0[3] = { 0, 0, 0 }, s1_[3] = { 127, 0, 0 };
+    const looper_ans_t *a;
+    looper_status_t st;
+    int i, k;
+    stopped_lanes();
+    /* hf_looper_13: the strip down to 0, hard left: the monitor still at its level in both sides; strip send 1: it */
+    for (k = 0; k < 2 * N; k++)
+        m[k] = 1000;
+    looper_mix(L, 0, 0, s1_);
+    mon_buf = m;
+    blk();
+    mon_buf = NULL;
+    {
+        double sl = 0, sr = 0, s0 = 0;
+        for (k = 0; k < N; k++)
+            sl += acc[2 * k], sr += acc[2 * k + 1], s0 += sbus[0][2 * k] + sbus[0][2 * k + 1];
+        CHECKF(fabs(sl / N - 1000) < 1 && fabs(sr / N - 1000) < 1, "monitor %.1f %.1f with the strip at 0", sl / N, sr / N);
+        CHECKF(fabs(s0 / (2 * N) - 1000) < 1, "monitor's send %.1f", s0 / (2 * N));
+    }
+    looper_master(L, 0);                                /* (the volume knob: it does follow the master) */
+    mon_buf = m, blk(), mon_buf = NULL;
+    CHECK(acc[0] == 0);
+    looper_master(L, 1023);
+    looper_mix(L, 100, 64, sends0);
+    /* hf_cross_6: Repitch with Pitch +12: the same frames as without (a bar of 700 blocks at 118.125 BPM) */
+    bpm = 118.125;
+    play_from_start();
+    ans_clear();
+    looper_rec(L, 14, 1, LOOPER_SRC_TRACK1, 0, 0);
+    a = wait_ans(LOOPER_A_RECORDED, 14);
+    CHECK(a && a->status == LOOPER_OK && a->frames == 89600);
+    run_blocks(50);
+    for (i = 0; i < 10; i++)
+        blk(), memcpy(cap0 + 2 * N * i, own, sizeof own);
+    looper_set(L, 14, LOOPER_P_PITCH, 1200);
+    run_blocks(700 - 10);
+    for (i = 0; i < 10; i++)
+        blk(), memcpy(cap1 + 2 * N * i, own, sizeof own);
+    CHECK(!memcmp(cap0, cap1, sizeof cap0));
+    looper_set(L, 14, LOOPER_P_PITCH, 0);
+    /* hf_steplooper_15: the transport stopped mid-Dub: what was layered before stays, nothing while stopped */
+    {
+        char p[1024];
+        uint32_t n = 0, lay = 0, j;
+        const char *why;
+        int16_t *w;
+        ans_clear();
+        src_const = 1;
+        looper_dub(L, 14, 1, LOOPER_SRC_TRACK1, 0);
+        run_blocks(100);                                /* (12800 frames layered) */
+        playing = 0;
+        run_blocks(300);                                /* (stopped: the voices quiet, nothing layered) */
+        looper_dub(L, 14, 0, 0, 0);
+        a = wait_ans(LOOPER_A_RECORDED, 14);
+        CHECKF(a && a->status == LOOPER_OK && a->frames == 89600, "status %d", a ? a->status : -1);
+        src_const = 0;
+        if (a) {
+            looper_resolve(L, a->path, p, sizeof p);
+            w = wav_read(p, &n, &why);
+            for (j = 0; w && j < n; j++)
+                lay += abs(w[2 * j] - pat(j)) > 4000;   /* (the layer: +8000 over the loop's own frames) */
+            CHECKF(w && lay >= 100 * N - 2 * N && lay <= 100 * N + 2 * N, "%u layered", lay);
+            free(w);
+        }
+    }
+    /* a power cut while a Dub's file is written: the old file untouched, no new WAV, the .tmp left; FAILED */
+    {
+        char p[1024], dir[1100], cmd[1300];
+        struct stat sb0, sb1;
+        FILE *f;
+        int wavs0 = -1, wavs1 = -2, tmps = 0, same = 0;
+        play_from_start();
+        looper_launch(L, 14, LOOPER_Q_INSTANT, 0);
+        run_blocks(30);
+        looper_resolve(L, a ? a->path : "@/x", p, sizeof p);   /* (the loop's file: the last Dub's) */
+        CHECK(!stat(p, &sb0));
+        looper_resolve(L, "@/Loops", dir, sizeof dir);
+        snprintf(cmd, sizeof cmd, "ls '%s' | grep -c '[.]wav$'", dir);
+        if ((f = popen(cmd, "r")))
+            wavs0 = fscanf(f, "%d", &wavs0) == 1 ? wavs0 : -1, pclose(f);
+        ans_clear();
+        __atomic_store_n(&looper_test_cut_write, 1, __ATOMIC_SEQ_CST);
+        src_const = 1;
+        looper_dub(L, 14, 1, LOOPER_SRC_TRACK1, 0);
+        run_blocks(40);
+        looper_dub(L, 14, 0, 0, 0);
+        a = wait_ans(LOOPER_A_RECORDED, 14);
+        src_const = 0;
+        CHECKF(a && a->status == LOOPER_FAILED, "status %d", a ? a->status : -1);
+        if ((f = popen(cmd, "r")))
+            wavs1 = fscanf(f, "%d", &wavs1) == 1 ? wavs1 : -2, pclose(f);
+        snprintf(cmd, sizeof cmd, "ls '%s' | grep -c '[.]tmp$'", dir);
+        if ((f = popen(cmd, "r")))
+            tmps = fscanf(f, "%d", &tmps) == 1 ? tmps : -1, pclose(f);
+        same = !stat(p, &sb1) && sb1.st_size == sb0.st_size && sb1.st_mtime == sb0.st_mtime;
+        CHECKF(wavs0 > 0 && wavs1 == wavs0 && tmps >= 1 && same, "wavs %d -> %d, tmp %d, old file %s", wavs0, wavs1, tmps,
+               same ? "intact" : "changed");
+        looper_status(L, &st);
+        CHECK(st.lane[1].play == 6);                    /* (slot 14 plays on: its old sound) */
+    }
+    /* a fixed 16 bars at 59 BPM: 65 s, past the 64 s spare: 15 whole bars kept, cut, not played */
+    stopped_lanes();
+    bpm = 59.0;
+    play_from_start();
+    ans_clear();
+    looper_rec(L, 15, 16, LOOPER_SRC_TRACK1, 0, 0);
+    run_blocks((int)(bar_frame(4 * 16) / N) + 200);
+    a = wait_ans(LOOPER_A_RECORDED, 15);
+    CHECKF(a && a->status == LOOPER_CUT && a->bars == 15, "status %d bars %d", a ? a->status : -1, a ? a->bars : -1);
+    looper_status(L, &st);
+    CHECK(st.lane[1].play != 7);                        /* (not played by itself) */
+    /* a sound past the spare (a 70 s file): a Dub on it is refused Too Long */
+    bpm = 120.0;
+    play_from_start();
+    ans_clear();
+    looper_file(L, 13, 2, 11, 1200);
+    a = wait_ans(LOOPER_A_RECORDED, 13);
+    CHECK(a && a->status == LOOPER_OK);
+    looper_launch(L, 13, LOOPER_Q_INSTANT, 0);
+    run_blocks(10);
+    ans_clear();
+    looper_dub(L, 13, 1, LOOPER_SRC_TRACK1, 0);
+    a = wait_ans(LOOPER_A_RECORDED, 13);
+    CHECKF(a && a->status == LOOPER_TOO_LONG, "status %d", a ? a->status : -1);
+    stopped_lanes();
+    bpm = 120.0;
+    play_from_start();
+}
+
 int main(void)
 {
     looper_cfg_t c;
@@ -894,6 +1041,7 @@ int main(void)
     t_grace();
     t_dub_now();
     t_proj();
+    t_batch2();
     CHECKF(la_engine_allocs == 0, "%ld allocations on the engine's thread", la_engine_allocs);
     t_cap_clean();
     CHECKF(la_engine_allocs == 0, "%ld allocations on the engine's thread", la_engine_allocs);

@@ -103,6 +103,7 @@ typedef struct {
     uint32_t pgen;                                      /* (hf_looper_10) the project it was asked in */
     char path[LOOPER_PATH];                             /* LOAD: the core's; WRITE: the name wanted */
     char proj[LOOPER_PATH];
+    int cut;                                            /* (WRITE) cut at its spare's end: answered LOOPER_CUT */
 } req_t;
 typedef struct {
     int state;                                          /* LOOPER_RS_* (NONE: free) */
@@ -115,6 +116,7 @@ typedef struct {
     uint32_t pre;                                       /* .. its start this many frames back: from the pre-roll ring */
     uint32_t e_back;                                    /* .. its end this many frames back (the frames since cut) */
     int ereq, eres;                                     /* an end asked / its time known */
+    int cut;                                            /* (hf_steplooper_15) ended because its spare was full */
     double start_b, end_b;
     int s_off, e_off;                                   /* this block's offsets (-1 none) */
     uint32_t barf[MAXB + 1];                            /* frames at each bar line from the start */
@@ -285,6 +287,7 @@ static int mkdirs(const char *path)
         }
     return mkdir(p, 0755) && errno != EEXIST ? -1 : 0;
 }
+int looper_test_cut_write;                              /* (tests: a power cut mid-write) */
 static int write_wav(const char *path, const int16_t *pcm, uint32_t frames, uint32_t rate)
 {
     char tmp[LOOPER_PATH + 8];
@@ -302,6 +305,12 @@ static int write_wav(const char *path, const int16_t *pcm, uint32_t frames, uint
     memcpy(h + 36, "data", 4), W32(40, bytes);
 #undef W32
     bad |= fwrite(h, 1, 44, f) != 44;
+    if (__atomic_exchange_n(&looper_test_cut_write, 0, __ATOMIC_SEQ_CST)) {   /* (tests: the power gone half way: the
+                                                         * .tmp stays, as on the device after a cut; no rename) */
+        fwrite(pcm, 2, frames, f);
+        fclose(f);
+        return -1;
+    }
     while (!bad && i < frames * 2u) {
         uint32_t n = 0;
         for (; n < sizeof buf / 2 && i < frames * 2u; n++, i++)
@@ -389,7 +398,7 @@ static void do_write(looper_t *l, const req_t *r)
         }
     }
     if (ok) {
-        a.a.status = LOOPER_OK;
+        a.a.status = r->cut ? LOOPER_CUT : LOOPER_OK;
         snprintf(a.a.path, sizeof a.a.path, "%sLoops/%s", LOOPER_OWN, name);
     } else {
         a.a.status = LOOPER_FAILED;                     /* (no project folder, a disk error: not kept) */
@@ -832,7 +841,8 @@ static uint32_t pre_avail(const looper_t *l) { return l->ph < l->pre_n ? (uint32
 static int pre_of(int src, int track)                   /* a source's stream in the ring */
 {
     switch (src) {
-    case LOOPER_SRC_PLAYED: return PR_SLOT0 + clampi(track, 0, 2);
+    case LOOPER_SRC_PLAYED:
+    case LOOPER_SRC_PADS: return PR_SLOT0 + clampi(track, 0, 2);
     case LOOPER_SRC_TRACK1:
     case LOOPER_SRC_TRACK2:
     case LOOPER_SRC_TRACK3: return PR_SLOT0 + src - LOOPER_SRC_TRACK1;
@@ -1224,7 +1234,7 @@ static void rec_prefinish(looper_t *l, rec_t *r, uint32_t frames)
         fr = fr > r->e_back ? fr - r->e_back : 0;       /* (hf_looper_4: ended on a line passed) */
         bars = (int)llround((r->end_b - r->start_b) / 4.0);
         if (fr > l->spare_frames) {                     /* (past the spare: its whole bars) */
-            bars = r->nbar, fr = bars > 0 ? r->barf[bars] : 0, r->eres = 2;
+            bars = r->nbar, fr = bars > 0 ? r->barf[bars] : 0, r->eres = 2, r->cut = 1;
         }
     }
     r->fin_frames = fr, r->fin_bars = bars, r->fin = NULL;
@@ -1258,6 +1268,7 @@ static void rec_prefinish(looper_t *l, rec_t *r, uint32_t frames)
         const int lane = slot / LOOPER_SCENES;
         memset(&q, 0, sizeof q);
         q.kind = RQ_WRITE, q.slot = slot, q.s = s, q.frames = (uint32_t)fr, q.bars = bars, q.bpm10 = l->sl[slot].bpm10;
+        q.cut = r->cut;
         snprintf(q.path, sizeof q.path, "%d-%d %dbpm %db", lane + 1, slot % LOOPER_SCENES + 1,
                  (l->sl[slot].bpm10 + 5) / 10, bars);
         snprintf(q.proj, sizeof q.proj, "%s", l->proj);
@@ -1336,8 +1347,9 @@ static int voice_frame(const looper_t *l, voice_t *v, double b, float *lo, float
         q = fmod(x, L);
         *where = q / L;
         g = edge(q, L, e * l->clk.bpf);
-        if (w == LOOPER_W_REPITCH) {                    /* (resampled: the pitch follows; Pitch on top) */
-            const double src = q * r;
+        if (w == LOOPER_W_REPITCH) {                    /* (resampled: the pitch follows; 2026-11-27, hf_cross_6, the
+                                                         * kit's rule: the fit sets the rate, Pitch is not used) */
+            const double src = q;
             if (src >= L)
                 return 0;                               /* (pitched up: its part over until the next cycle) */
             pos = rev ? E - src / L * RL : S + src / L * RL;
@@ -1599,9 +1611,10 @@ void looper_render_bus(looper_t *l, const looper_clock_t *c, float *acc, float *
     }
     for (i = 0; i < frames; i++) {                      /* the Loops strip: level, pan, sends, the master */
         const float x = l->dry[2 * i] * gl, y = l->dry[2 * i + 1] * gr;
-        const float ml = l->mon ? l->mon[2 * i] : 0.0f, mr = l->mon ? l->mon[2 * i + 1] : 0.0f;   /* (round 2: the
-                                                         * monitored input, not in own) */
-        acc[2 * i] += x + ml * gl, acc[2 * i + 1] += y + mr * gr;
+        const float ml = l->mon ? l->mon[2 * i] * l->master : 0.0f, mr = l->mon ? l->mon[2 * i + 1] * l->master : 0.0f;
+        /* (round 2: the monitored input, not in own; 2026-11-27, hf_looper_13: at its In Level and the volume knob
+         * only, never the strip's level, pan or mute; into the strip's sends at their amounts) */
+        acc[2 * i] += x + ml, acc[2 * i + 1] += y + mr;
         if (own) {
             const long a = lrintf(x), b = lrintf(y);
             own[2 * i] = (int16_t)(a > 32767 ? 32767 : a < -32768 ? -32768 : a);
@@ -1609,8 +1622,8 @@ void looper_render_bus(looper_t *l, const looper_clock_t *c, float *acc, float *
         }
         for (j = 0; send && j < 3; j++)
             if (send[j]) {
-                send[j][2 * i] += (l->sb[j][2 * i] + (l->dry[2 * i] + ml) * sg[j]) * gl;
-                send[j][2 * i + 1] += (l->sb[j][2 * i + 1] + (l->dry[2 * i + 1] + mr) * sg[j]) * gr;
+                send[j][2 * i] += (l->sb[j][2 * i] + l->dry[2 * i] * sg[j]) * gl + ml * sg[j];
+                send[j][2 * i + 1] += (l->sb[j][2 * i + 1] + l->dry[2 * i + 1] * sg[j]) * gr + mr * sg[j];
             }
     }
     l->mon = NULL;
@@ -1623,7 +1636,8 @@ void looper_render_bus(looper_t *l, const looper_clock_t *c, float *acc, float *
 static const int16_t *src_block(const looper_src_t *src, const int16_t *own, const rec_t *r)
 {
     switch (r->src) {
-    case LOOPER_SRC_PLAYED: return src->slot[r->track];
+    case LOOPER_SRC_PLAYED:
+    case LOOPER_SRC_PADS: return src->slot[r->track];   /* (PADS: the core sends it resolved) */
     case LOOPER_SRC_TRACK1:
     case LOOPER_SRC_TRACK2:
     case LOOPER_SRC_TRACK3: return src->slot[r->src - LOOPER_SRC_TRACK1];
@@ -1773,7 +1787,7 @@ void looper_record(looper_t *l, const looper_src_t *src, const int16_t *own, uin
     a = r->s_off > 0 ? (uint32_t)r->s_off : 0;
     b = r->e_off >= 0 ? (uint32_t)r->e_off : frames;
     if (b > a && l->clk.playing && rec_copy(l, r, src_block(src, own, r), a, b) && r->e_off < 0) {
-        r->eres = 2, r->e_off = (int)b;                 /* (the spare full: its whole bars, ended here) */
+        r->eres = 2, r->e_off = (int)b, r->cut = 1;     /* (the spare full: its whole bars, ended here) */
         rec_prefinish(l, r, frames);
     }
     if (r->e_off >= 0) {                                /* (ended: its last frames are in) */
@@ -2007,6 +2021,11 @@ void looper_dub(looper_t *l, int slot, int on, int src, int played)
             return;
         if (o->on && o->on < 3)
             looper_dub(l, o->slot, 0, 0, 0);            /* (one at a time: the other's committed) */
+        if (d->s && d->s->pcm && d->s->frames > l->spare_frames && !o->on) {
+            core_answer(l, LOOPER_A_RECORDED, slot, LOOPER_TOO_LONG);   /* (hf_steplooper_15: past its spare: "Too
+                                                         * Long", not "Nothing") */
+            return;
+        }
         if (o->on || !d->s || !d->s->pcm || d->s->frames > l->spare_frames ||
             l->ln[slot / LOOPER_SCENES].v.slot != slot || (l->rc[0].state && l->rc[0].slot / LOOPER_SCENES == slot / LOOPER_SCENES)) {
             core_answer(l, LOOPER_A_RECORDED, slot, LOOPER_NOTHING);

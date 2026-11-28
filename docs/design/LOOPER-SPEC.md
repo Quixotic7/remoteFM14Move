@@ -227,6 +227,98 @@ place, its level; the recordings; the beat; the bar's peaks; the memory).
   at once, a start 200 ms late the next line), 8 (an overdub from the press, its first frame the loop's place then,
   the ring's frames before it), 9 (another project mid-recording and with an answer on its way; the old names).
 
+## The musician's review, batch 2 (2026-11-27: the owner's Fix and Discuss answers)
+
+The owner's notes are quoted; where the call was ours it says so. Core commits 4465450 .. 092781c (rfm1cs `src/looper.c`,
+`kit.c`, `sampler.c`, `move.c`); this repo's `src/looper.c`, `src/engine.c`. Tests: rfm1cs `tests/move_looper.c`
+(`t_b2_*`), `tests/move_kit.c` (`t_sample_armed`, the Warp page); `tests/looper_test.c` 10 (`t_batch2`).
+
+- **Recording in Move's order (hf_cross_3).** In the Kit and Looper views **Sample alone arms** (Sample blinks red,
+  the pads pulse red, the screen shows the dot and the waiting pads; Sample again or Back: disarmed), then **a pad
+  records into itself**: a looper slot from the next bar, full or not (Undo: what it had); a kit pad as Move's
+  sampling: a tap latches the take until the next pad press or Sample, a hold ends it at the release. Every old
+  gesture stays (a pad held + Sample; the Record page's tap; Sample ends a recording). Sample alone no longer opens
+  the sampler from these two views: **Back held + Sample** does (below).
+- **Back held + Sample opens the sampler (hf_sampler_3's new idea)**, its Source untouched, in every layout and view.
+  In the FM-1 layout the Back-held layer had Play (the Move's) and Menu (session view); Sample was free there (alone
+  it is the FM-1's SEL), and its own label is the sampler, so it goes on Sample, not a step key (our call: the step
+  keys there are the FM-1's white keys, and no printed step icon means "sample").
+- **Lane colours (hf_cross_5).** Our pick of the two: **each lane takes the colour of the Track beside its row**
+  (lane 1 the top row: Track 1's orange, Track 2's blue, Track 3's yellow, Track 4's teal in the Looper view), so the
+  Track buttons are the legend and nothing collides with them. The grid's loops are their lane's colour (dim stopped,
+  full playing, blinking lined up or stopping), the step looper's groups and the lane knobs too. (Superseded by
+  "Vertical lanes" below.)
+- **Session view's rules for the slot pads (hf_looper_5, "same rules as session view. Double click a clip to
+  stop").** RemoteFM1's session view (rfm1cs `seq_ui.c`): a click on a playing clip keeps it playing (selected); a
+  double click on a clip that was playing stops it now; on one that was not, it launches now; an empty slot stops its
+  track at the bar; holding a pad has no job. The looper now does exactly that: **a single tap on a playing loop keeps
+  it playing and chooses it**; a double click stops it now; a stopped loop launches at the Launch setting **at the
+  pad's release, timed from its press** (`ago_ms`; held past 300 ms with nothing else: from the release), so a pad
+  held for the volume knob or + Sample (or the first pad of a slide) starts nothing; a double click launches it now;
+  an empty slot off the Record page stops its lane at the bar (a double click: now), as session view's empty slot;
+  the bar quantization and the grace window stay.
+- **Shift + a pad chooses silently (hf_cross_4)**, as in the kit and session view (it was lp_scene b, the column's
+  scene). Loop + a pad stays a silent choice; scenes launch from the steps and the slide.
+- **Stretch to N steps one way (hf_cross_6).** The looper gains a **Warp** page after Loop: **1 Warp** (Off, Repitch,
+  Grains, Beats), **2 Steps**, **3 Pitch**; the Loop page keeps 1 Start, 2 End, 3 Reverse. The kit's Warp page is now
+  1 Warp, 2 Sync, 3 Pitch, 4 Speed (was Speed 3, Pitch 4), 5, 6 its grain settings. One pitch rule, the kit's:
+  **Repitch's rate is the fit; Pitch is dark and not used** (the looper's host: `voice_frame` no longer multiplies
+  Repitch by Pitch); Off, Grains and Beats add Pitch. Migration: the looper part's header byte 10 marks batch 2; an
+  older part's Repitch loop with a Pitch loads as **Beats with that Pitch** (its length and pitch both kept), its page
+  one on past Loop. A recording stays Repitch (it is at the tempo); loaded audio is Beats (hf_looper_11). Kit settings
+  need no migration (saved by setting, not knob).
+- **Help (hf_cross_7).** The kit's Files say Takes, My Samples, the Move Library; the core README's stage-1 note
+  about an empty slot opening Record is gone; help.json's Kit is five short pages (Pads, Pages, Steps, Files, Copy:
+  the owner's four and Pads for playing and recording, which had no home), the Looper's four (Grid, Record, Pages,
+  Edit), the Step Looper's two (Keys, Lights); a section is a child page, so a viewer can look it up by its title.
+- **To Looper (hf_looper_11).** A take's actions gain **To Looper** (the loop icon, after To Kit): the sampler closes
+  on the Looper view with the slots blinking; a slot's pad loads the take (`LOOP_FILE` with the takes' place; Undo);
+  Back: nothing. **Loaded audio (a take or a file) defaults to Warp Beats**, which keeps its pitch.
+- **The Loops page (hf_looper_12):** each row starts with its lane's mark (four cells stacked, its own filled) and the
+  scene it plays as a block in a row of eight (hollow: lined up), no digit. (Superseded by "Vertical lanes".)
+- **The monitor (hf_looper_13)** is heard at the In Level and the volume knob alone: the Loops strip's level, pan and
+  mute no longer touch it; it still goes to the strip's sends at their amounts (`looper_render_bus`).
+- **The Record page's lane (hf_looper_8):** its number at 2x on a bar top right; knobs 1, 2 (the lane's Source,
+  Length) and the lane level knobs light in the lane's colour (the screen is mono).
+- **One Count-in (hf_sampler_2, "share as many settings as possible between the looper and the sampler").** The
+  sampler's Bars arm counts in with the looper's Count-in (`rfm_move_loop_count_in`), on Play wherever Play is the
+  Move's (track view, note layouts, Back + Play in the FM-1 layout); the sampler's Record tab shows it as its last row
+  (with the looper). **Shared now:** Count-in (new), In Level and Monitor (round 2). **Not shared (our call):** the
+  looper's Length is per lane (Open, 1..16 bars), the sampler's one per take (with 32 bars and Capture's Auto): one
+  setting would take the lanes' own lengths away; the kit's Rec Source stays its own (the owner's hf_kit_3); the
+  sampler's Mode and Threshold have no looper counterpart.
+- **The step looper:**
+  - **Steps aside (hf_steplooper_8)** while the kit slices (its steps Tap's), States are open, or the sampler's Trim
+    is up; it takes the steps back after.
+  - **Off when a project opens (hf_steplooper_9):** header byte 9 is written 0 and ignored on load (no new version).
+  - **Replace (hf_steplooper_10)** records exactly the playing loop's bars (its Steps, rounded up to bars), then ends by
+    itself and plays.
+  - **A full lane (hf_steplooper_11):** Rec does nothing; its four keys flash white once and the overlay shows the
+    lane and the "full" icon (a row of filled cells). Our reading of "Rec does nothing": a lane whose eight slots all
+    hold loops never records over one from key 1, whatever its target (Replace and a slot held + Sample still do,
+    by choice). The lane's next target (Next's, or the last recorded) is saved: the looper part's lane byte 3.
+  - **Visual, not text (hf_steplooper_12):** the overlay is icons: the lane's number in a box, then rec, loop, dub on /
+    off, replace, stop, play, next, full, blocked, too long, cancelled, nothing; a recording adds its source's sign.
+    When lane 2's Rec ends lane 1's recording it shows both ("1" loop, "2" rec); lane 1's keys blink in its colour
+    while it ends, then its playhead; lane 2's go red.
+  - **Past 4 bars (hf_steplooper_14)** all four keys stay red, the bar now's key blinking. No bar count on screen.
+  - **Edge cases (hf_steplooper_15):** Dub is blocked when the lane's Source is Loops (key 2 flashes red, the cross);
+    a recording cut at the 64 s spare answers **`LOOPER_CUT`** (core `RFM_MOVE_LOOP_CUT`): kept (whole bars), not
+    playing, "Too Long" on the Looper view, the hourglass on the step looper's overlay, the keys flashing red and key
+    1 pulsing after; a Dub on a sound past the spare answers Too Long (was Nothing). Tests (`looper_test` 10): the
+    transport stopped mid-Dub (what was layered before stays, nothing while stopped, the file the loop's length); 16
+    bars at 59 BPM (65 s: 15 bars kept, `LOOPER_CUT`, not played); a power cut during a Dub's write
+    (`looper_test_cut_write`: the write stops half way, its `.tmp` left, nothing renamed: the old file intact, no new
+    WAV, the answer Failed, the slot playing its old sound). Every write already goes through `name.tmp` then
+    `rename`, and a Dub always writes a new name.
+- **Source Pads (hf_looper_6, tried: "might want to keep it manual switched, but we can try it").** A lane Source
+  **Pads**: what the pads played last, the kit included (any press in the Kit view: Kit; elsewhere, a firmware: as
+  Played). The core resolves it (the host gets Kit or Played; `LOOPER_SRC_PADS` exists only to keep the two enums
+  equal); its sign is a pad's mark then K or the track's number. The default stays Played. To take it out: drop
+  `RFM_MOVE_LOOP_SRC_PADS` from the list (a project saved with it would need it mapped to Played).
+- **Left as they were:** hf_looper_7 (empty pads dark), hf_looper_9, hf_sampler_3's first proposal, hf_steplooper_6
+  (Undo), hf_steplooper_7 (the vertical design, below).
+
 ## Stage 2 (not built)
 
 (Round 2 built overdub, as the step looper's key 2, and Grains / Beats.) Capture (the last N bars of a

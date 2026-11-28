@@ -34,11 +34,14 @@ enum { LOOPER_P_START, LOOPER_P_LENGTH, LOOPER_P_PITCH, LOOPER_P_REVERSE, LOOPER
 #define LOOPER_MK_ONE 16777216
 enum { LOOPER_L_SOURCE, LOOPER_L_LENGTH, LOOPER_L_LEVEL, LOOPER_L_N };
 enum { LOOPER_SRC_PLAYED, LOOPER_SRC_TRACK1, LOOPER_SRC_TRACK2, LOOPER_SRC_TRACK3, LOOPER_SRC_KIT, LOOPER_SRC_INPUT,
-       LOOPER_SRC_MIX, LOOPER_SRC_LOOPS, LOOPER_SRC_N };
+       LOOPER_SRC_MIX, LOOPER_SRC_LOOPS, LOOPER_SRC_PADS, LOOPER_SRC_N };   /* (PADS: the core resolves it; here
+                                                         * as Played) */
 enum { LOOPER_W_REPITCH, LOOPER_W_OFF, LOOPER_W_GRAINS, LOOPER_W_BEATS, LOOPER_W_N };   /* (round 2: the kit's
                                                          * engines, stretch.h) */
 enum { LOOPER_Q_BAR, LOOPER_Q_INSTANT, LOOPER_Q_BEAT, LOOPER_Q_2BARS, LOOPER_Q_4BARS, LOOPER_Q_CLIP };
-enum { LOOPER_EMPTY, LOOPER_LOADING, LOOPER_OK, LOOPER_MISSING, LOOPER_FAILED, LOOPER_TOO_LONG, LOOPER_NOTHING };
+enum { LOOPER_EMPTY, LOOPER_LOADING, LOOPER_OK, LOOPER_MISSING, LOOPER_FAILED, LOOPER_TOO_LONG, LOOPER_NOTHING,
+       LOOPER_CUT };                                     /* (2026-11-27, hf_steplooper_15) CUT: a recording kept, cut at
+                                                         * its spare's end (whole bars, not playing): "Too Long" */
 enum { LOOPER_RS_NONE, LOOPER_RS_ARMED, LOOPER_RS_RECORDING, LOOPER_RS_ENDING };
 
 typedef struct {
@@ -117,8 +120,10 @@ void looper_peaks(looper_t *l, int slot, uint32_t from, uint32_t count, int n);
  * summed onto a preallocated spare zeroed on the file thread, no allocation); 0: ended: the file thread writes the loop + its layer as a new WAV and answers LOOPER_A_RECORDED
  * (the loop plays on with its layer meanwhile; its sound swapped in seamlessly). One at a time (another commits it) */
 void looper_dub(looper_t *l, int slot, int on, int src, int played);
-/* (round 2, item 6) this block's monitored input (the gain applied; NULL none): heard through the Loops strip (its
- * level, pan, sends, the volume knob), never in the looper's own block (the Loops source). Before render_bus */
+/* (round 2, item 6) this block's monitored input (the gain applied; NULL none), never in the looper's own block (the
+ * Loops source). (2026-11-27, hf_looper_13) its level is the In Level alone (in the buffer) and the volume knob's
+ * master: the Loops strip's level, pan and mute do not touch it; it goes to the strip's sends (their amounts). Before
+ * render_bus */
 void looper_monitor(looper_t *l, const int16_t *in);
 int looper_input_armed(const looper_t *l);       /* (round 2: Monitor Auto) a recording or overdub of the input */
 void looper_mix(looper_t *l, int level, int pan, const int sends[3]);   /* the Loops strip (0..127; 100 = 0 dB) */
@@ -137,6 +142,9 @@ uint64_t looper_bytes(const looper_t *l);
 int looper_sounding(const looper_t *l);          /* lanes with a voice (tests, the page) */
 void looper_resolve(const looper_t *l, const char *in, char *out, int cap);   /* "@/x" as the project's file */
 
+/* tests: a power cut while a WAV is written (looper_test): set, the next write stops half way and returns, its .tmp
+ * left, nothing renamed (the old files are never touched: every write is a new name, through a .tmp) */
+extern int looper_test_cut_write;
 /* tests: the file thread's work done (1 nothing left), the engine thread's allocations (looper_test's counter) */
 int looper_idle(looper_t *l);
 #endif

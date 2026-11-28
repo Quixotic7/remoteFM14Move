@@ -562,3 +562,18 @@ The owner's, after 0.6.0: the default level, 100, should be 0 dB.
   host puts it on the pad (`rfm_move_kit_set_orig` after `rfm_move_kit_apply`), so Files opens there; the project's
   copy stays the last resort (KIT_FIND). An older kit.json (no `"orig"`) loads as before, its pads opening on the kit's
   own files. Checked: kit_test `t_kit_orig`, kit_e2e (a kit saved and opened, Files on pad 1's original).
+
+## The musician's review, batch 2 (2026-11-27)
+
+- **Recording in Move's order (hf_cross_3):** in the Kit view **Sample alone arms** (Sample blinking red, the pads
+  pulsing red; the screen: the dot, the Rec Source big, 16 dashed pads); Sample again or Back disarms. Then **a pad
+  records into itself**, as Move's sampling: a tap latches the take until the next pad press (any pad; it does not
+  play) or Sample; held 300 ms or more it ends at the release. A pad held + Sample stays. Sample alone no longer
+  opens the sampler here: **Back held + Sample** does, its Source untouched (in every layout and view).
+- **The Warp page (hf_cross_6):** 1 Warp (Off, Repitch, Grains, Beats), 2 Sync, **3 Pitch, 4 Speed** (were Speed 3,
+  Pitch 4), 5 Grain, 6 Jitter / Search: the looper's new Warp page has the same order (Warp, Steps, Pitch). Pitch is
+  dark for Repitch (Repitch: Warp, Sync, Speed lit). Settings are saved by setting, so nothing migrates.
+- **Help (hf_cross_7):** help.json's Kit is five short pages: Pads, Pages, Steps, Files (Takes, My Samples, the Move
+  Library), Copy.
+- Tests: move_kit `t_sample_armed` (armed, a tap latches, any pad ends it unplayed, a hold ends at the release,
+  Sample ends a latched take, Back disarms), the Warp page's knobs.
