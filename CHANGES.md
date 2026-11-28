@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**Vertical lanes (the owner's pick, variant A, 2026-11-28; LOOPER-SPEC "Vertical lanes").** The Looper view in
+session view's shape: pad columns 1-4 are lanes 1-4, column 8 the scene pads (Shift: a scene's loops stop; Delete:
+emptied; Copy: copied), rows scenes four at a time (Up / Down), Left / Right a lane; the steps as session view's (odd:
+a lane, held + the volume knob its level; even: it stops; 16: all). Loops dim in their lane's Okabe-Ito colour,
+playing green. Gone: the slide down a column, the steps' scene launch, Loop + a pad. The Loops page shows the lanes
+as columns. help.json's Looper Grid page.
+
 **The musician's review, batch 2 (2026-11-27; LOOPER-SPEC "The musician's review, batch 2", KIT-SPEC's).** Record
 in Move's order: Sample arms, then a pad (a kit pad: a tap latches until the next pad or Sample, a hold until let go;
 a looper slot: from the bar, full or not); Back held + Sample opens the sampler anywhere, its Source untouched. The

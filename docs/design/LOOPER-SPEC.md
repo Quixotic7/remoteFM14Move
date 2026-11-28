@@ -319,6 +319,42 @@ The owner's notes are quoted; where the call was ours it says so. Core commits 4
 - **Left as they were:** hf_looper_7 (empty pads dark), hf_looper_9, hf_sampler_3's first proposal, hf_steplooper_6
   (Undo), hf_steplooper_7 (the vertical design, below).
 
+## Vertical lanes, the owner's pick 2026-11-28
+
+The design round `AbletonMove/looper-design-r2/VERTICAL.md` (board `looper-vertical.movedesign.json`, A1-A4, PNGs in
+`png/`); the owner: "variant A seems good". Built as variant A; it supersedes the grid, the scenes and the choosing of
+stage 1 above and batch 2's lane colours and Loops-page marks. Core 5c0d009 (rfm1cs `src/looper.c`); tests
+`move_looper` (`t_scenes`, `t_pages`' arrows, `t_b2_colours`: the Loops page against the design's A1 and A3 pixel
+for pixel, `tests/loop_vert_ref.h`), `looper_e2e` (scene 1's pad).
+
+- **The pads (session view's shape):** columns 1-4 are lanes 1-4 (lane 1 left), columns 5-7 dark and dead (room for
+  lanes 5-7 if they ever grow; the model stays 4 x 8), **column 8 the scene pads**. Rows are scenes, four in view;
+  **Up / Down** show scenes 1-4 / 5-8 (the chosen slot's row kept; the other way's arrow lit). **Left / Right** move
+  the chosen slot a lane. Slot = lane x 8 + scene as before: the project format is unchanged.
+- **Colours:** a loop dim in its lane's **Okabe-Ito** colour (the step looper's: blue, orange, bluish green, reddish
+  purple; batch 2's "the Track beside the row" no longer fits, the lanes being columns); playing green, lined up
+  blinking green, stopping blinking in its lane's colour, recording red, armed blinking red, the chosen white, muted
+  grey. Scene pads green as session view's: full while every lane with a loop in the row plays it, dim with loops,
+  faint without, blinking while lined up.
+- **Gestures:** the slot pads as batch 2 (session view's: a tap on a playing loop keeps it, a double click stops it, a
+  stopped loop at its release, an empty slot stops its lane, Shift + a pad silent). **A scene pad:** the row in every
+  lane at the launch time, a lane with none stops, stopped: the transport starts; a double click: now. **Shift + a
+  scene pad:** that scene's loops stop (double: now), nothing else. **Delete held + a scene pad:** the scene emptied
+  (one Undo). **Copy held + a scene pad, then another:** its loops copied there (one Undo; ours, from the design's
+  table). Mute + a scene pad: nothing.
+- **The steps, as session view's:** odd steps 1, 3, 5, 7 choose lane 1-4 (its playing loop, else its last, else the
+  chosen row; lit in its colour, the chosen lane white; **held + the volume knob: its level**); even steps 2, 4, 6, 8
+  stop it at the launch time (dim red while it plays; double: now); 9-15 dark and dead; step 16 stops every lane.
+  Their icons dark.
+- **Gone:** the slide down a column (a column is a lane now), the steps' scene launch, **Loop + a pad** (the owner
+  accepted the design as is: Loop is dark and dead in the Looper view; Shift + a pad is the silent choice).
+- **Screens:** the Loops page is A1: a lane a column (its scene at 2x on top, its loop a box filling down as it plays,
+  its bars as ticks; lined up: dashed with the beats gone filled, a stop "-"; nothing: a dotted line), the scene column
+  at the right (the scenes in view, the one every lane plays underlined, one lined up in a dashed box, ^ / v for the
+  other bank). The recording screen is v1's (A2). The Loop page's locator and the sampler's Loops tab draw lanes as
+  columns too (the tab: a lane a column of its 8 scenes, the jog's slot a bar at its left).
+- **The step looper** is unchanged (steps 1-4 .. 13-16, off in the Looper view); it ties in by colour only.
+
 ## Stage 2 (not built)
 
 (Round 2 built overdub, as the step looper's key 2, and Grains / Beats.) Capture (the last N bars of a
