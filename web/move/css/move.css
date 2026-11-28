@@ -552,3 +552,40 @@ button.mv-card:hover { background: var(--raised-hover); }
 .mv-sh-into i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .mv-sh-head .mv-pill { height: 34px; }
 .mv-sh-note { margin-top: 14px; }
+
+/* ---- the Help panel (js/movehelp.js): the header's "?" cap; a small floating card at the bottom right (the phone: a
+   bottom sheet), the help for what the user does on the Move now; its part lit in the accent */
+.mv-helpbtn { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 10px; flex: none; cursor: pointer; }
+.mv-helpbtn.lit { background: var(--accent); color: var(--on-accent, #fff); }
+.mv-help {
+  position: fixed; right: 16px; bottom: 16px; z-index: 7; width: 340px; max-height: min(46vh, 440px); display: flex; flex-direction: column;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 50px rgba(0,0,0,.45);
+  overflow: hidden; animation: mv-drop .22s cubic-bezier(.2,.8,.2,1); transform-origin: bottom right;
+}
+.mv-help[hidden] { display: none; }
+.mv-help-head { display: flex; align-items: center; gap: 4px; padding: 7px 6px 7px 12px; flex: none; }
+.mv-help-ic { color: var(--accent); display: grid; margin-right: 2px; }
+.mv-help-t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; overflow: hidden; white-space: nowrap; }
+.mv-help-crumb { font: 700 11px/1 var(--hw); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); flex: none; }
+.mv-help-title { font: 700 15px/1.2 var(--ui); overflow: hidden; text-overflow: ellipsis; }
+.mv-help-ib { width: 32px; height: 32px; border: 0; border-radius: 9px; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; flex: none; }
+.mv-help-ib:hover { background: var(--raised); color: var(--text); }
+.mv-help-pin[aria-pressed="true"] { background: var(--raised); color: var(--accent); }
+.mv-help-fold .mv-ic { transition: transform .18s; }
+.mv-help.folded .mv-help-fold .mv-ic { transform: rotate(180deg); }
+.mv-help.folded .mv-help-tabs, .mv-help.folded .mv-help-body { display: none; }
+.mv-help-tabs { display: flex; gap: 5px; padding: 0 10px 9px; overflow-x: auto; scrollbar-width: none; flex: none; }
+.mv-help-tabs[hidden] { display: none; }
+.mv-help-tab { flex: none; height: 30px; padding: 0 11px; border-radius: 15px; border: 1px solid var(--line); background: none; color: var(--muted); font: 600 12px/1 var(--ui); cursor: pointer; }
+.mv-help-tab.on { background: var(--raised); color: var(--text); border-color: var(--accent); }
+.mv-help-body { overflow: auto; padding: 0 14px 12px; font: 400 14px/1.45 var(--ui); border-top: 1px solid var(--line); overscroll-behavior: contain; }
+.mv-help-body p { margin: 10px 0 0; }
+.mv-help-l { display: block; }
+.mv-help-l.lit { margin: 1px -8px; padding: 3px 8px; border-radius: 7px; color: var(--text);
+  background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.mv-help-none { color: var(--muted); }
+@media (max-width: 640px) {
+  .mv-help { left: 8px; right: 8px; width: auto; bottom: calc(8px + env(safe-area-inset-bottom)); max-height: 40vh; border-radius: 18px; transform-origin: bottom center; }
+  .mv-help-body { font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) { .mv-help { animation: none; } .mv-help-fold .mv-ic { transition: none; } }

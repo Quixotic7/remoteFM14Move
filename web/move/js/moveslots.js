@@ -15,6 +15,8 @@
 //   - the Sampler window (js/movesmp.js): the header's Sampler cap (desktop), Sampler in the phone's slot menu; it and
 //     Mix & FX take turns over the faceplate
 //   - Listen here (js/movelisten.js): the header's Listen cap and the Move's speaker beside it (the phone too)
+//   - Help (js/movehelp.js): the header's "?" cap (the phone too): a small panel with the help for what the user does
+//     on the Move now
 //   - keys: ⌥1 ⌥2 ⌥3 play a slot (an empty one: its load menu), ⌥M the Mix & FX view, Esc back to the faceplate
 //     (when nothing is latched: the panel's Esc lets latches go first).
 // The faceplate follows the playing slot by itself (movehost.js "moved": main.js followMove).
@@ -29,6 +31,7 @@ import { mountMoveListen } from "./movelisten.js";
 import { mountMoveBrowse } from "./movebrowse.js";
 import { mountMoveStore, STORE_IC } from "./movestore.js";
 import { SmpView } from "./movesmp.js";
+import { mountMoveHelp } from "./movehelp.js";
 
 const SMP_CAP_IC = '<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.6" fill="currentColor"/>';
 
@@ -274,6 +277,9 @@ export function mountMoveUi(o) {
   ui.wifi = mountMoveWifi(o).view;
   // the page's Update (js/moveupdate.js): the settings sheet's Update section, after Files
   ui.update = mountMoveUpdate(o);
+  // the Help panel (js/movehelp.js): the header's "?" cap, last; off by default, remembered in this browser
+  ui.help = mountMoveHelp({ player: o.player });
+  ui.mixBtn.after(ui.help.btn);
   return ui;
 }
 export { NSLOT };

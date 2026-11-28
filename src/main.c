@@ -16,6 +16,7 @@
  *     --dev-firmwares  development builds to install, over the same <id>-<version> when they differ (default:
  *                   firmwares-dev/ beside this program: make package DEV_FIRMWARES=..)
  *     --site        the page's files (scripts/build_site.sh; default: site/ beside this program)
+ *     --help-json   the help text the page's Help panel reads (default: help.json beside this program)
  *     --module-dir  the module's folder the page's Update replaces (update.h; default: the folder this program is in)
  *     --catalog-index   the catalog's snapshot (default: catalog/index.json beside this program)
  *     --catalog-url     the catalog's base URL when the root's catalog-url file names none (default: catalog.h's)
@@ -94,7 +95,7 @@ int main(int argc, char **argv)
     static char dev[PATH_MAX];
     const char *dev_arg = NULL;
     static char root[PATH_MAX], bundled[PATH_MAX], site[PATH_MAX], cap[4][PATH_MAX], index[PATH_MAX];
-    const char *sim_dir = NULL, *capture = NULL, *fw = "felucca", *firmwares = NULL, *site_arg = NULL;
+    const char *sim_dir = NULL, *capture = NULL, *fw = "felucca", *firmwares = NULL, *site_arg = NULL, *help_arg = NULL;
     const char *index_arg = NULL, *url = NULL, *fx_dir = NULL, *module_arg = NULL;
     static char module_dir[PATH_MAX];
     int frame_active = 0, frame_bg = 0;
@@ -140,6 +141,8 @@ int main(int argc, char **argv)
             dev_arg = argv[++i];
         else if (!strcmp(argv[i], "--site") && i + 1 < argc)
             site_arg = argv[++i];
+        else if (!strcmp(argv[i], "--help-json") && i + 1 < argc)
+            help_arg = argv[++i];
         else if (!strcmp(argv[i], "--module-dir") && i + 1 < argc)
             module_arg = argv[++i];
         else if (!strcmp(argv[i], "--catalog-index") && i + 1 < argc)
@@ -228,7 +231,7 @@ int main(int argc, char **argv)
             return 0;
         } else {
             fprintf(stderr, "usage: remotefm1-host [--root DIR] [--port N] [--no-mdns] [--splash MS] [--lead N] [--fw ID] "
-                            "[--firmwares DIR] [--site DIR] [--catalog-index FILE] [--catalog-url URL] [--log-cap BYTES] "
+                            "[--firmwares DIR] [--site DIR] [--help-json FILE] [--catalog-index FILE] [--catalog-url URL] [--log-cap BYTES] "
                             "[--dev-firmwares DIR] [--module-dir DIR] [--frame-ms A[,B]] [--fx-dir DIR] [--fx-budget PERMILLE] [--test-api] [--threads 0|1] [--no-cpu2] [--no-rt-threads] [--no-fm1] [--fm1-bps N] [--fm1-cap N] [--no-fm1-wifi] [--fm1-addr HOST[:PORT]] [--fm1-usba-screen] [--fake-fm1] "
                             "[--rtp-port N] [--no-rtp] [--midi-out] [--midi-out-clock] "
                             "[--screen-reader on|off|auto] [--tts-sidecar PATH] [--tts-shm NAME] [--tts-config DIR] "
@@ -361,6 +364,22 @@ int main(int argc, char **argv)
         u.core = RFM14_GIT_CORE;
         u.built = RFM14_BUILT;
         upd_init(&u);
+    }
+    {   /* the page's Help panel (GET /api/help): the module's help.json beside this program; the simulator's build/sim
+         * has none: the source tree's module/help.json (build/sim/../../module) */
+        static char help[PATH_MAX];
+        if (help_arg)
+            snprintf(help, sizeof help, "%s", help_arg);
+        else if (realpath(argv[0], help)) {
+            char *slash = strrchr(help, '/');
+            if (slash) {
+                snprintf(slash, sizeof help - (size_t)(slash - help), "/help.json");
+                if (access(help, R_OK) != 0)
+                    snprintf(slash, sizeof help - (size_t)(slash - help), "/../../module/help.json");
+            }
+        } else
+            help[0] = 0;
+        web_set_help(help);
     }
     if (web_start(port, site) != 0)
         fprintf(stderr, "web: cannot listen on port %d: no page\n", port);

@@ -25,6 +25,7 @@
  *   POST /api/update        an .rfm1u as the body (Content-Length; streamed to a file beside the RemoteFM1 folder): 202,
  *                           then checked and installed on update.c's worker (GET follows it); 4xx/507 refused at once
  *   POST /api/update/undo   the previous build back (202; 409 none, or busy)
+ *   GET /api/help           the module's help.json, read-only (the page's Help panel; web_set_help's file)
  *   POST /api/test/midi     {"track", "b0", "b1", "b2"}: sequencer MIDI from outside (--test-api only; else 403)
  *   GET /ws                 a WebSocket. Out (binary): 1 y0 n rows   the screen's rows y0..y0+n-1 that changed (RGB565 BE)
  *                                                      2 leds[44] play_green
@@ -34,7 +35,8 @@
  *                                                                   messages, any chunking; real time: the sequencer's)
  *                                            (text): the /api/info JSON when it changes, the /api/mix JSON
  *                                                    ("type":"mix") when it changes, the /api/smp JSON ("type":"smp")
- *                                                    when it changes
+ *                                                    when it changes, {"type":"help","ctx":"kit/warp"} (rfm1cs
+ *                                                    rfm_move_help_ctx) when it changes
  *                           In (binary, 4 bytes each): op a b_lo b_hi (fwrt.h FWI_*: 1 KEY a vel|0, 2 LEAN a 0..100,
  *                                            3 BTN a 1|0, 4 ENC a detents, 5 MASTER b 0..1023; 16..27 engine.h
  *                                            ENG_OP_*: slots, mix, routing, FX; other ops are dropped);
@@ -45,6 +47,7 @@
 #define RFM14_WEB_H
 
 int web_start(int port, const char *site);   /* 0, or -1 (the port is taken); site: the site's folder */
+void web_set_help(const char *file);   /* (before web_start) GET /api/help's file: the module's help.json */
 void web_stop(void);
 
 #endif

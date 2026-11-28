@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**The Help panel (the owner's review card on stale help, 2026-11-28; README "The page").** The page's header has a
+**?** cap: off by default, remembered in the browser. On, a small floating card (a bottom sheet on the phone) shows
+the help page for what you are doing on the Move right now and follows you live: the kit's Warp page lights the kit's
+Warp lines, the step looper its Keys, Shift its shortcuts, the Looper view its Grid, a held step the step help. The
+Move says what that is (rfm1cs's new `rfm_move_help_ctx`, over `/ws` and in the status's `"help"`); the text is the
+module's own help.json (`GET /api/help`, read-only). Tabs for a section's pages, a pin to hold one, a fold. help.json:
+a Shift Shortcuts page (the steps' printed icons) and "Kit Mix:" on its own line. tests/help_e2e.sh, page_e2e's Help
+checks (`--only=help`).
+
 **Vertical lanes (the owner's pick, variant A, 2026-11-28; LOOPER-SPEC "Vertical lanes").** The Looper view in
 session view's shape: pad columns 1-4 are lanes 1-4, column 8 the scene pads (Shift: a scene's loops stop; Delete:
 emptied; Copy: copied), rows scenes four at a time (Up / Down), Left / Right a lane; the steps as session view's (odd:

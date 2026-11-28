@@ -43,6 +43,9 @@
 //     a press heard and chosen, a setting both ways, Save and Load from the page; screenshots build/test-out/sampler-*.png;
 //   - the phone (390 x 844): the slot button, its menu, the Mix & FX sheet; FM-1 Wi-Fi (js/movewifi.js) from the
 //     settings sheet: the USB-A line, a canned list, a password picked and shown (move-page-phone-wifi.png);
+//   - the Help panel (js/movehelp.js): hidden by default; the header's ? turns it on (remembered); it follows the Move
+//     (the Kit view, its Warp page lit, Shift's shortcuts, the Looper's grid), the pin and the tabs hold a page; the
+//     phone's bottom sheet; screenshots build/test-out/help-panel.png, help-panel-phone.png (--only=help: this alone);
 //   - screenshots: docs/move-page.png (or --shot=FILE), move-page-slots.png, move-page-fxpages.png, move-page-mixfx.png,
 //     move-page-phone.png (the slot menu open), move-page-phone-mixfx.png and move-page-phone-fxpages.png,
 //     move-page-editor.png (the Editor), move-page-files.png (the file browser).
@@ -60,7 +63,8 @@ const arg = (k, d) => { const a = process.argv.find((x) => x.startsWith(`--${k}=
 const SHOT = arg("shot", join(ROOT, "docs/move-page.png"));
 const DOCS = join(ROOT, "docs");
 const LIVE_IMAGES = process.argv.includes("--live-images"), ALSO = arg("shots-also", null);
-const ONLY = arg("only", "");   // --only=sampler: the page's load checks, then the Sampler window alone (desktop, phone)
+const ONLY = arg("only", "");   // --only=sampler: the page's load checks, then the Sampler window alone (desktop, phone);
+                               // --only=help: the Help panel alone
 const BIG = join(ROOT, "dist/move-catalog/index.json");
 const CHROMIUM = process.env.CHROMIUM || "/Applications/Chromium.app/Contents/MacOS/Chromium";
 const IMAGE = process.env.IMAGE || "rfm14move-build";
@@ -172,6 +176,80 @@ const OUT = join(ROOT, "build/test-out");
 const moveCmd = async (...lines) => {   // (the simulator's command pipe: the Move's own controls)
   for (const l of lines) { execFileSync("docker", ["exec", cid, "sh", "-c", `printf '%s\\n' '${l}' > /tmp/s/mr-cmd`]); await sleep(150); }
 };
+// ---- the Help panel (js/movehelp.js over the status's / the /ws "help" key: rfm1cs rfm_move_help_ctx, and GET
+// /api/help: the module's help.json): hidden by default; the header's "?" turns it on (remembered in localStorage);
+// it shows the page for what the Move does now and follows it (the Kit view's first page, its Warp page lit, Shift's
+// shortcuts, the Looper's grid); the pin holds a page; a reload keeps it on; off again. Screenshots in build/test-out/
+const helpTitle = () => js(`(() => { const p = document.getElementById("mv-help"); return p && !p.hidden ? [p.querySelector(".mv-help-crumb").hidden ? "" : p.querySelector(".mv-help-crumb").textContent, document.getElementById("mv-help-title").textContent, (p.querySelector(".mv-help-l.lit") || { textContent: "" }).textContent].join("|") : null; })()`);
+const helpIs = async (crumb, title, lit, what) => {
+  const want = `${crumb}|${title}|`, good = (g) => g && g.startsWith(want) && (!lit || g.slice(want.length).startsWith(lit));
+  const t0 = Date.now();
+  let got = null;
+  while (Date.now() - t0 < 4000) { got = await helpTitle().catch(() => null); if (good(got)) break; await sleep(100); }
+  return ok(good(got), `${what}: ${crumb ? crumb + " · " : ""}${title}${lit ? `, "${lit}" lit` : ""} (${got})`);
+};
+const moveHelp = async () => { const st = await status(); return st ? st.help : null; };
+const helpHome = async () => {   // (the Move back at the FM-1 layout: Back, then the playing slot's Track tapped)
+  for (let i = 0; i < 6 && (await moveHelp()) !== "fm1"; i++) {
+    if (i < 2) await moveCmd("cc 51 127", "cc 51 0"); else { const a = Math.max(0, await active()); await moveCmd(`cc ${43 - a} 127`, `cc ${43 - a} 0`); }
+    await sleep(1100);
+  }
+};
+async function helpChecks() {
+  await helpHome();   // (the Move at the FM-1 layout: Back until it is)
+  const off = await js(`({ hidden: document.getElementById("mv-help").hidden, pressed: document.getElementById("mv-helpbtn").getAttribute("aria-pressed"),
+    shown: !!document.getElementById("mv-helpbtn").offsetParent, stored: (() => { try { return localStorage.getItem("rfm14move.help"); } catch (_) { return "?"; } })() })`);
+  ok(off.hidden && off.pressed === "false" && off.shown && off.stored === null, `Help: off by default (the panel hidden, the header's ? cap there, nothing stored: ${JSON.stringify(off)})`);
+  await click("#mv-helpbtn");
+  ok(await until(`!document.getElementById("mv-help").hidden && localStorage.getItem("rfm14move.help") === "1"`, 3000, "Help on"), "the ? cap: the Help panel on, remembered");
+  await helpIs("FM-1 Mode", "Playing", "", "the FM-1 layout");
+  await moveCmd("cc 40 127"); await sleep(400); await moveCmd("note 94 100", "note 94 0", "cc 40 0");
+  await helpIs("Kit", "Pages", "", "on the Move, the Kit view (its page as it was left)");
+  const kctx = await js(`FM1MoveHelp.ctx`);
+  ok(/^kit\//.test(kctx) && await js(`!!document.querySelector("#mv-help .mv-help-l.lit")`), `the Kit view's page lit (${kctx})`);
+  for (let i = 0; i < 8 && (await js(`FM1MoveHelp.ctx`)) !== "kit/warp"; i++) { await moveCmd("cc 14 1"); await sleep(700); }
+  await helpIs("Kit", "Pages", "Warp:", "the jog to the kit's Warp page");
+  const tabs = await js(`[...document.querySelectorAll("#mv-help .mv-help-tab")].map((b) => b.textContent + (b.classList.contains("on") ? "*" : "")).join(",")`);
+  ok(tabs === "Pads,Pages*,Steps,Files,Copy", `the Kit's pages as tabs, Pages chosen (${tabs})`);
+  const geo = await js(`(() => { const p = document.getElementById("mv-help").getBoundingClientRect(), l = document.querySelector("#mv-help .mv-help-l.lit").getBoundingClientRect(), b = document.getElementById("mv-help-body").getBoundingClientRect();
+    return { w: p.width, right: innerWidth - p.right, bottom: innerHeight - p.bottom, h: p.height, vh: innerHeight, litIn: l.top >= b.top - 1 && l.top < b.bottom }; })()`);
+  ok(geo.w <= 360 && geo.right >= 8 && geo.bottom >= 8 && geo.h <= geo.vh * 0.5 && geo.litIn, `a small card at the bottom right (${Math.round(geo.w)} x ${Math.round(geo.h)}), the lit part scrolled into view`);
+  await shot(join(OUT, "help-panel.png"));
+  await moveCmd("cc 49 127"); await sleep(300);
+  await helpIs("", "Shift Shortcuts", "", "Shift held");
+  await moveCmd("cc 49 0");
+  await helpIs("Kit", "Pages", "Warp:", "Shift let go: the Warp page again");
+  await click("#mv-help .mv-help-pin");
+  await moveCmd("cc 40 127"); await sleep(400); await moveCmd("note 95 100", "note 95 0", "cc 40 0");
+  await untilApi(async () => (await moveHelp()) === "looper/grid", 4000);
+  await sleep(300);
+  ok((await helpTitle() || "").startsWith("Kit|Pages|Warp:"), "pinned: the page stays while the Move goes to the Looper");
+  await click("#mv-help .mv-help-pin");
+  await helpIs("Looper", "Grid", "", "the pin let go: the Looper view's grid");
+  await click("#mv-help .mv-help-tab:nth-child(2)");
+  await helpIs("Looper", "Record", "", "a tab picked: that page");
+  ok(await js(`document.getElementById("mv-help").classList.contains("pinned")`), "a tab picked pins the panel");
+  await cdp("Page.reload", { ignoreCache: false });
+  ok(await until(`window.FM1MoveHelp && !document.getElementById("mv-help").hidden`, 20000, "the page again"), "a reload: Help still on (localStorage)");
+  await helpIs("Looper", "Grid", "", "after the reload: the Move's Looper view");
+  await click("#mv-helpbtn");
+  ok(await until(`document.getElementById("mv-help").hidden && localStorage.getItem("rfm14move.help") === null`, 3000, "Help off"), "the ? cap again: off, forgotten");
+  await helpHome();
+}
+// on the phone: a bottom sheet across the screen, below the header, no sideways scroll
+async function helpPhone() {
+  await click("#mv-helpbtn");
+  await moveCmd("cc 40 127"); await sleep(400); await moveCmd("note 94 100", "note 94 0", "cc 40 0");
+  await helpIs("Kit", "Pages", "", "the phone: the Kit view");
+  const g = await js(`(() => { const p = document.getElementById("mv-help").getBoundingClientRect(), hd = document.getElementById("top").getBoundingClientRect();
+    return { l: p.left, r: innerWidth - p.right, b: innerHeight - p.bottom, top: p.top, head: hd.bottom, h: p.height, vh: innerHeight, sx: document.documentElement.scrollWidth <= innerWidth }; })()`);
+  ok(g.l >= 4 && g.r >= 4 && g.b >= 4 && g.top > g.head && g.h <= g.vh * 0.45 && g.sx, `the phone: a bottom sheet (${Math.round(g.h)} of ${g.vh} px), no sideways scroll`);
+  await shot(join(OUT, "help-panel-phone.png"));
+  await click("#mv-helpbtn");
+  ok(await until(`document.getElementById("mv-help").hidden`, 3000, "Help off"), "the phone: Help off again");
+  await helpHome();
+}
+
 function smallWav(frames, amp) {
   const d = frames * 4, b = Buffer.alloc(44 + d);
   b.write("RIFF", 0); b.writeUInt32LE(36 + d, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20);
@@ -812,7 +890,15 @@ navigator.requestMIDIAccess({ sysex: true }).then((a) => {
     await moveCmd("note 84 0", "note 88 0");
   }
 
-  if (ONLY === "sampler") {
+  if (ONLY === "help") {
+    // ---- --only=help: the Help panel alone (desktop, then the phone)
+    await helpChecks();
+    await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+    await cdp("Page.reload", { ignoreCache: false });
+    ok(await until(`window.FM1MoveUi && document.getElementById("mv-slotbtn").offsetParent && FM1Site.current().info`, 20000, "the phone page"), "the phone page");
+    await helpPhone();
+  } else if (ONLY === "sampler") {
     // ---- --only=sampler: the Sampler window alone (tests/sampler_suite.sh). ChoralRoot into slot 2 through the API
     // (as the slots section leaves it), slot 1 playing, then the window on the desktop and on the phone; no docs/ shots
     await fetch(API + "load", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot: 1, id: "choralroot" }) });
@@ -1268,6 +1354,9 @@ navigator.requestMIDIAccess({ sysex: true }).then((a) => {
   // ---- States and projects (js/movestore.js over the host's /api/store: the Move's own, done as its pads do them)
   await storeChecks();
 
+  // ---- the Help panel (js/movehelp.js)
+  await helpChecks();
+
   // ---- the phone (390 x 844): the slot button, its menu, the Mix & FX sheet
   await edit(22, 3, 0);
   await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -1320,6 +1409,9 @@ navigator.requestMIDIAccess({ sysex: true }).then((a) => {
 
   // ---- the Sampler on the phone: from the slot menu, the full-screen sheet, no sideways scroll (Record, Takes, Tools)
   await samplerPhone();
+
+  // ---- the Help panel on the phone: a bottom sheet
+  await helpPhone();
 
   // ---- States and projects on the phone: from the slot menu, the whole screen
   await click("#mv-slotbtn");

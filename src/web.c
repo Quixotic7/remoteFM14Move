@@ -83,7 +83,7 @@ typedef struct {
      * a Range asked (rg 1: rg_a..rg_b, rg_b ~0 to the end; 2: the last rg_a bytes) */
     int treq, tkr, rg;
     uint64_t treq_ms, rg_a, rg_b;
-    uint32_t smp_seq, kit_seq;
+    uint32_t smp_seq, kit_seq, help_seq;
     /* the page's Update (POST /api/update): the body is an .rfm1u (update.h), streamed to update.c's file */
     int up_upd;
     /* Listen here (/ws/audio, listen.h): a listener (lis), whether it keeps the Move's speaker on (lis_spk), when it
@@ -97,6 +97,8 @@ typedef struct {
 
 static int g_listen = -1;
 static char g_site[512];     /* the site's folder (web_start) */
+static char g_help[512];     /* the module's help.json (web_set_help): GET /api/help */
+void web_set_help(const char *file) { snprintf(g_help, sizeof g_help, "%s", file ? file : ""); }
 static client_t g_c[MAXC];
 static pthread_t g_thr;
 static volatile int g_run;
@@ -1975,6 +1977,12 @@ static void request(client_t *c, const char *body)
         const int n = upd_status_json(s, sizeof s);
         http_reply(c, "200 OK", "application/json", s, (size_t)(n > 0 ? n : 0));
     }
+    else if (!strcmp(path, "/api/help")) {   /* (the page's Help panel: the module's help.json, read-only) */
+        if (g_help[0] && access(g_help, R_OK) == 0)
+            send_file(c, g_help, "application/json");
+        else
+            http_reply(c, "404 Not Found", "text/plain", "no help\n", 8);
+    }
     else if (!strcmp(path, "/api/info"))
         http_reply(c, "200 OK", "application/json", g_v.info, strlen(g_v.info));
     else if (!strcmp(path, "/api/mix"))
@@ -2259,6 +2267,10 @@ static void push(client_t *c)
     if (c->kit_seq != g_v.kit_seq && g_v.kit[0]) {   /* (its Kit tab, rfm1cs stage 3c: the kit) */
         c->kit_seq = g_v.kit_seq;
         ws_send(c, 0x1, NULL, 0, (const uint8_t *)g_v.kit, strlen(g_v.kit));
+    }
+    if (c->help_seq != g_v.help_seq && g_v.help[0]) {   /* (the page's Help panel: the help key) */
+        c->help_seq = g_v.help_seq;
+        ws_send(c, 0x1, NULL, 0, (const uint8_t *)g_v.help, strlen(g_v.help));
     }
     if (c->meters_seq != g_v.meters_seq) {
         uint8_t m[8];

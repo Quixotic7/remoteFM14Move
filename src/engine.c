@@ -4717,6 +4717,23 @@ static void smp_json(const rfm_move_smp_status_t *st, uint32_t now)
     pthread_mutex_unlock(&g_vmu);
 }
 
+/* (the page's Help panel, web/move/js/movehelp.js) rfm1cs's help key for what the user is at on the Move
+ * (rfm_move_help_ctx: "kit/warp", "looper/grid", "shift" ..): g_view.help when it changes (a few branches a tick) */
+static char g_help_ctx[RFM_MOVE_HELP_MAX];
+static void help_tick(void)
+{
+    char k[RFM_MOVE_HELP_MAX];
+    rfm_move_help_ctx(&S->core, k, sizeof k);
+    if (!strcmp(k, g_help_ctx))
+        return;
+    memcpy(g_help_ctx, k, sizeof k);
+    pthread_mutex_lock(&g_vmu);
+    snprintf(g_view.help, sizeof g_view.help, "{\"type\":\"help\",\"ctx\":\"%s\"}", k);
+    g_view.help_seq++;
+    g_view.seq++;
+    pthread_mutex_unlock(&g_vmu);
+}
+
 /* ------------------------------------------------------------------ the kit (README "The kit") --- */
 /* the core's KIT_* actions (on_action): the voices at once (a note's frame within the block the sequencer stamped it
  * in), the sounds and Files to the kit's file work (the take library's worker), a pad recorded into through the
@@ -5596,11 +5613,11 @@ static void housekeeping(uint32_t now)
         n = snprintf(tmp, sizeof tmp, "{\"blocks\":%u,\"late\":%u,\"rt_blocks\":%u,\"ring\":%u,\"limited\":%u,"
                      "\"peak\":%d,\"session\":%d,\"mode\":%d,\"inputs\":%u,\"led_writes\":%u,\"screens\":%u,"
                      "\"active\":%d,\"master\":%d,\"move_mode\":%d,\"tk_shown\":%d,\"seq_playing\":%d,"
-                     "\"seq_following\":%d,\"listeners\":%d,\"listen_muted\":%d,",
+                     "\"seq_following\":%d,\"listeners\":%d,\"listen_muted\":%d,\"help\":\"%s\",",
                      g_blocks, g_late, g_rt_blocks, mr_ring_count(&g_ring), g_mix.limited, g_peak, S->st.state,
                      S->st.mode, S->st.inputs, S->st.led_writes, S->st.screens, g_active, g_master,
                      rfm_move_mode(&S->core), rfm_move_tk_shown(&S->core), S->core.seq.playing ? 1 : 0,
-                     S->core.seq.following ? 1 : 0, li.listeners, li.muted);
+                     S->core.seq.following ? 1 : 0, li.listeners, li.muted, g_help_ctx);
         if (C.test_api) {   /* (tests: the pads' colours as last written to the Move, 6 hex digits each) */
             int p;
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, "\"move_pads\":\"");
@@ -6112,6 +6129,7 @@ static void *engine_main(void *arg)
         rec_tick(now);   /* (the sampler app: the recorder's status, its finished takes) */
         loop_tick(now);  /* (looper stage 1: its status, its recordings and loads) */
         view_live(now);
+        help_tick();     /* (the page's Help panel: the help key when it changes) */
         {   /* (the Move's FX setup opened, closed or on another page: no action says so) */
             static int sig = -1;
             const rfm_move_fw_state_t *f = &S->core.fw;

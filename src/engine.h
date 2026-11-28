@@ -98,6 +98,10 @@ typedef struct {
      * it changes, at most 15 a second */
     char kit[8192];
     uint32_t kit_seq;
+    /* (the page's Help panel) what the user is at on the Move, JSON ({"type":"help","ctx":"kit/warp"}: rfm1cs
+     * rfm_move_help_ctx's key): when it changes */
+    char help[64];
+    uint32_t help_seq;
 } engine_view_t;
 /* copies the view when its seq is not *seq (then *seq = the new one): 1 copied, 0 unchanged */
 int engine_view(engine_view_t *v, uint32_t *seq);

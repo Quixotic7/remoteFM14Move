@@ -24,6 +24,8 @@
 //           window's) over /ws (POST /api/edit while /ws is down)
 //   Sampler (js/movesmp.js): p.listen({ smp(j), kit(j) }): the sampler's settings and the recorder now (/ws {"type":"smp"},
 //           GET /api/smp); p.smp the last one
+//   Help (js/movehelp.js): p.listen({ help(ctx) }): rfm1cs's help key for what the user is at on the Move ("kit/warp":
+//           /ws {"type":"help"} when it changes, the status's "help"); p.help the last one
 //   MIDI (the firmware editors' SysEx, js/editor-panel.js): p.midi(bytes) to the firmware in the Move's active slot (/ws
 //           frames: 32 + the bytes, in pieces); its MIDI out (SysEx and channel messages, /ws binary 5) comes back as
 //           the worklet's midiOut(bytes) event. moveEditors(catalog): which firmware has which editor, as on
@@ -157,6 +159,7 @@ export class MoveHostPlayer {
     this.mix = null; this.meters = new Uint8Array(7); this.minis = [null, null, null];
     this.smp = null;                             // the sampler's settings and the recorder now (/ws "smp")
     this.kit = null;                             // (stage 3c) the kit (/ws "kit": the Sampler window's Kit tab)
+    this.help = null;                            // what the user is at on the Move: rfm1cs's help key (/ws "help")
     // (Player's surface that main.js touches; nothing of it applies here)
     this.ctx = null; this.node = null; this.current = null; this.volume = 1; this.muted = false; this.tapOn = false;
   }
@@ -170,6 +173,7 @@ export class MoveHostPlayer {
     if (this.mix && l.mix) l.mix(this.mix);
     if (this.smp && l.smp) l.smp(this.smp);
     if (this.kit && l.kit) l.kit(this.kit);
+    if (this.help != null && l.help) l.help(this.help);
     this.minis.forEach((px, s) => { if (px && l.mini) l.mini(s, px); });
     return () => { this.subs = this.subs.filter((x) => x !== l); };
   }
@@ -208,6 +212,7 @@ export class MoveHostPlayer {
         if (j && j.type === "mix") { this.mix = j; this.emit("mix", j); }
         else if (j && j.type === "smp") { this.smp = j; this.emit("smp", j); }   // (the Sampler window's: js/movesmp.js)
         else if (j && j.type === "kit") { this.kit = j; this.emit("kit", j); }   // (its Kit tab, rfm1cs stage 3c)
+        else if (j && j.type === "help") { this.help = j.ctx; this.emit("help", j.ctx); }   // (the Help panel: js/movehelp.js)
         else this.onInfo(j);
         return;
       }

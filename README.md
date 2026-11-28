@@ -1291,6 +1291,29 @@ own States and projects, so the page and the Move always agree; nothing is kept 
 - Screenshots (the page test, under build/): `move-page-states.png`, `move-page-projects.png`,
   `move-page-phone-states.png`, `move-page-phone-projects.png`.
 
+**The Help panel (`js/movehelp.js`).** The header's **?** cap turns it on; it is off by default and remembered per
+browser (localStorage `rfm14move.help`, read in a try/catch: a private window simply starts off). While it is on, a
+small card at the bottom right (on the phone a bottom sheet; its chevron folds it to its title bar) shows the help
+for what the user is doing on the Move right now, and follows them live:
+
+- the core names it: rfm1cs's `rfm_move_help_ctx` (its README "The help context") gives a short key, `kit/warp`,
+  `looper/grid`, `steplooper`, `shift`, `fm1` ...; the engine checks it every tick and, when it changes, sends
+  `{"type":"help","ctx":"kit/warp"}` over `/ws` (the status's `"help"` has it too, at its once-a-second pace);
+- the text is the module's own `help.json`, the pages the Move's help viewer shows (`GET /api/help` serves it
+  read-only: `help.json` beside the program, `--help-json FILE`, or on the simulator the source tree's
+  `module/help.json`); there is no second copy;
+- `HELP_MAP` in `movehelp.js` maps a key to a page and the part of it to light: `kit/warp` -> Kit / Pages with its
+  "Warp:" lines lit and scrolled to, `steplooper` -> Step Looper / Keys, `shift` -> Shift Shortcuts (the steps'
+  printed icons), `looper/grid` -> Looper / Grid, `kit/step` -> Kit / Steps. A key it does not know falls back to its
+  parent (`kit/warp` -> `kit`), then the Overview;
+- the page's siblings are tabs; a tab picked, or the pin, holds the page while the Move moves on, until the pin is
+  let go.
+
+Tests: `tests/help_e2e.sh` (the status's key as the simulated Move changes view, page and held button; `/api/help`),
+`tests/page_e2e.mjs` (hidden by default, on, following the Kit, its Warp page, Shift, the Looper; the pin, a tab, a
+reload; the phone's sheet; `--only=help` runs this alone; screenshots `build/test-out/help-panel.png`,
+`help-panel-phone.png`).
+
 **On the Move the page shows:** the faceplate at the site's layouts, the themes and background image, firmware
 skins, the firmware's button names and live labels, the screen protector, the computer keyboard and mouse/touch
 panel, the header's firmware picker (the Move's firmwares), Source and Site source links, the sheet's Firmware,

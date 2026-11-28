@@ -460,6 +460,42 @@
       ]
     },
     {
+      "title": "Shift Shortcuts",
+      "lines": [
+        "Hold Shift (Track 4",
+        "in the FM-1 layout):",
+        "the steps light up",
+        "as shortcuts, under",
+        "their printed icons.",
+        "",
+        "1 Set Overview: the",
+        "projects.",
+        "2 Setup: Global",
+        "Settings.",
+        "3 Workflow: channel,",
+        "rate, feel,",
+        "quantize.",
+        "4 The cylinder: the",
+        "Step Looper.",
+        "5 Tempo (each press",
+        "taps it).",
+        "6 Metronome.",
+        "7 Groove.",
+        "8 Layout.",
+        "9 Keys & Scales.",
+        "10 Full Velocity:",
+        "Velocity.",
+        "11 Repeat: the Arp",
+        "(hold: on / off).",
+        "14 New Clip.",
+        "15 Double Loop.",
+        "16 Quantize.",
+        "",
+        "Dim: a shortcut.",
+        "Bright: on now."
+      ]
+    },
+    {
       "title": "Session View",
       "lines": [
         "Shift + Menu in a",
@@ -715,8 +751,8 @@
             "4 env amount, 5-8",
             "its envelope.",
             "Pad Mix: level, pan,",
-            "cutoff, sends. Kit",
-            "Mix: the kit's.",
+            "cutoff, sends.",
+            "Kit Mix: the kit's.",
             "Mixer: knob 4 the",
             "kit."
           ]
