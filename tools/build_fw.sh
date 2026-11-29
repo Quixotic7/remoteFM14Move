@@ -71,7 +71,11 @@ PAGES=$(grep -o "wasm_rt_allocate_memory([^,]*, [0-9]*" "$W/$ID.c" | head -1 | s
 # header it is compiled against differs (made for this build: builds run in parallel)
 MT="$WORK/rt-mt.$$"
 "$DIR/tools/w2c_mt.sh" fw "$MT"
-"$CC" -O2 -ffp-contract=off -fPIC -shared -fvisibility=hidden -w \
+# a firmware GCC 12.2 (Debian 12's, aarch64) miscompiles at -O2: without the SLP vectoriser it is right (Volna 1.1's
+# own check at start counted -1 for 1 and it stopped; wasm3 and V8 run the same .rfm1; without it fwrun's PCM is wasm3's)
+OPT=""
+case "$ID" in volna) OPT="-fno-tree-slp-vectorize";; esac
+"$CC" -O2 $OPT -ffp-contract=off -fPIC -shared -fvisibility=hidden -w \
     -DWASM_RT_MEMCHECK_SIGNAL_HANDLER=0 -I"$MT" -I"$W2C_RT" -I"$W" -DRFM1M_MT=1 \
     -DMOD="$ID" -DRFM1M_ID="\"$ID\"" -DRFM1M_SHA="\"$SHA\"" -DRFM1M_INST_ARGS="$ARGS" $AIN $CPU2 \
     "$DIR/fw/fwglue.c" "$W/$ID.c" -o "$OUT/$BASE.rfm1m.tmp"

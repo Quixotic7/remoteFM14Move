@@ -240,7 +240,12 @@ def main():
             shutil.copyfile(p, os.path.join(staged, n))
             files.append(dict(name=n, sha256=sha256(p), size=os.path.getsize(p)))
         man = json.load(open(os.path.join(d, 'files', base + '.json')))['manifest']
-        card = cards.get(f['id'], {})
+        # the card, by the site's id, else by the firmware's own (the site's sixmachines is six_machines)
+        card = cards.get(f['id']) or cards.get(man.get('id')) or {}
+        # the owner's own description (an override in RemoteFM1FW's card, e.g. what this build leaves out), and
+        # its tag, before the site's, which is the Firmware Hub's
+        own = card if 'what' in (card.get('overrides') or []) and card.get('what') else {}
+        what, tag = own.get('what') or f.get('what'), own.get('tag') or f.get('tag')
         thumb = None
         if card.get('image'):
             try:
@@ -256,7 +261,7 @@ def main():
         e = dict(id=f['id'], name=f['name'], version=man.get('version') or r['version'],
                  categories=[c for c in CATS if bits >> CATS.index(c) & 1], cats=bits, cat=CATS.index(main_cat),
                  thumb=thumb,
-                 description=ascii_text(f.get('what') or f.get('tag') or ''), tag=ascii_text(f.get('tag') or ''),
+                 description=ascii_text(what or tag or ''), tag=ascii_text(tag or ''),
                  author=f.get('author') or '', license=man.get('license') or f.get('license') or '',
                  source_url=man.get('source_url') or r.get('sourceUrl') or '', beta=bool(f.get('beta')),
                  hosted_only=r['fileName'] in hosted, rfm1=dict(file=r['fileName'], sha256=r['sha256'], size=r['size']),
