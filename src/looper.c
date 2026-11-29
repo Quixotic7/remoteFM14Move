@@ -117,6 +117,7 @@ typedef struct {
     uint32_t e_back;                                    /* .. its end this many frames back (the frames since cut) */
     int ereq, eres;                                     /* an end asked / its time known */
     int cut;                                            /* (hf_steplooper_15) ended because its spare was full */
+    int hush;                                           /* (the RC-505 keys) Stop while it recorded: kept, not played */
     double start_b, end_b;
     int s_off, e_off;                                   /* this block's offsets (-1 none) */
     uint32_t barf[MAXB + 1];                            /* frames at each bar line from the start */
@@ -908,6 +909,24 @@ static void slot_put(looper_t *l, int slot, snd_t *s)  /* the slot's sound (a he
         snprintf(d->path, sizeof d->path, "%s", s->path);
     keep_push(l, was);
 }
+/* (the RC-505 keys: an overdub undone or redone while it plays) the slot's sound changed for one as long: it plays on */
+static void slot_swap(looper_t *l, int slot, snd_t *s)
+{
+    lslot_t *d = &l->sl[slot];
+    lane_t *n = &l->ln[slot / LOOPER_SCENES];
+    snd_t *was = d->s;
+    if (!was || was == s || was->frames != s->frames || was->rate != s->rate || n->v.slot != slot || n->v.s != was ||
+        (l->dub.on && l->dub.slot == slot)) {
+        slot_put(l, slot, s);
+        return;
+    }
+    n->v.s = s;
+    if (n->old.s == was)
+        n->old.s = s;
+    d->s = s, d->pcm = s->pcm;
+    snprintf(d->path, sizeof d->path, "%s", s->path);
+    keep_push(l, was);
+}
 static snd_t *find_snd(looper_t *l, const char *path)  /* a sound with this path in a slot or the keep */
 {
     int i;
@@ -951,7 +970,7 @@ void looper_load(looper_t *l, int slot, const char *path, int bars, int bpm10)
     }
     if ((s = find_snd(l, path))) {                     /* (in memory: shared, no file read) */
         snd_ref(s);
-        slot_put(l, slot, s);
+        slot_swap(l, slot, s);
         loaded_answer(l, slot, s, d->bars, d->bpm10);
         return;
     }
@@ -1033,6 +1052,11 @@ void looper_stop(looper_t *l, int lane, int quant, uint32_t frame)
         return;
     back = ago_take(l);
     n = &l->ln[lane];
+    if (l->rc[0].state && l->rc[0].started && l->rc[0].ereq && l->rc[0].slot / LOOPER_SCENES == lane) {
+        l->rc[0].hush = 1;                              /* (the RC-505 keys: its recording ends at the bar, the loop
+                                                         * kept, not playing) */
+        return;
+    }
     if (n->v.slot < 0) {                                /* (nothing plays: a waiting launch goes) */
         n->next = -1;
         return;
@@ -1533,7 +1557,7 @@ static void lane_run(looper_t *l, int k, uint32_t frames)
         }
         if (ev_re >= 0 && (uint32_t)ev_re == at) {     /* (the recording ended: its loop at once, seamless: the bar
                                                          * it ended on, no fade) */
-            if (r0->fin && l->sl[r0->slot].s == r0->fin) {
+            if (r0->fin && !r0->hush && l->sl[r0->slot].s == r0->fin) {
                 voice_start(l, n, r0->slot, r0->end_b);
                 n->v.g = 1.0f, n->v.gstep = 0;
             }

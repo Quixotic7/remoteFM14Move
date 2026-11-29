@@ -1181,10 +1181,10 @@ static void on_action(const rfm1cs_event_t *ev)
             g_kit_t_cleans++;
         }
         if (a->kind == RFM_MOVE_ACT_PROJECT_SAVE && g_looper && a->index == rfm_move_project_slot(&S->core)) {
-            const char *refs[RFM_MOVE_LOOP_SLOTS + 2 * RFM_MOVE_LOOP_LANES];   /* (looper stage 1: its Loops folder's
+            const char *refs[RFM_MOVE_LOOP_SLOTS + 3 * RFM_MOVE_LOOP_LANES];   /* (looper stage 1: its Loops folder's
                                                          * files nothing refers to go) */
             loop_proj_sync();
-            looper_clean(g_looper, refs, rfm_move_loop_refs(&S->core, refs, RFM_MOVE_LOOP_SLOTS + 2 * RFM_MOVE_LOOP_LANES));
+            looper_clean(g_looper, refs, rfm_move_loop_refs(&S->core, refs, RFM_MOVE_LOOP_SLOTS + 3 * RFM_MOVE_LOOP_LANES));
         }
         if (a->kind == RFM_MOVE_ACT_PROJECT_DELETE || a->kind == RFM_MOVE_ACT_PROJECT_CUT) {
             char p[ST_PATH];

@@ -447,6 +447,16 @@ The looper part: header byte 8 the Count-in, byte 9 the step looper on; each slo
 the markers u32); an empty slot all zeros (checked). `RFM_MOVE_LOOP_BYTES` 4160 (`_V19` 3904); versions 19 and 18
 load. This repo's `projmem.c` knows 20.
 
+### The loop keys as an RC-505 (2026-11-29, the owner's; supersedes the keys in 9 and the steps of "Vertical lanes")
+
+"In the looper layout it should also use the same loop step keys setup. The buttons should also work like a Boss
+RC-505." The Looper view's steps are the same four groups. Key 1 record / play / overdub (the mkII's order; the first
+RC-505's default, overdub straight after the take, would print a running sequence onto itself each pass), held 1 s Undo
+/ Redo of the lane; key 2 Stop (again: now; a take running is kept, silent: `rec_t.hush`), held 2 s Clear; key 3
+Replace; key 4 Next. A stopped lane's key 1 plays, it never records over the loop. An overdub undone or redone while it
+plays goes on in place (`slot_swap`: the same length, still in memory). The RC-505's All Start / Stop is the Move's
+Play.
+
 ### 9. The step looper ("a looper mode takeover feature you could enable that takes over the step keys")
 
 - **On / off:** **Shift + step 4**, the printed cylinder (the owner's pick, 2026-11-27; its icon lit while on), in

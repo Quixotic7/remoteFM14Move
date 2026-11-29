@@ -824,6 +824,72 @@ static void t_dub_now(void)
     run_blocks(4);
 }
 
+/* (the RC-505 keys) an overdub undone and redone while the loop plays: it plays on, in the same place; Stop while a
+ * take records: it ends at the bar, kept and not playing */
+static void t_505(void)
+{
+    const looper_ans_t *a;
+    looper_status_t st;
+    char one[LOOPER_PATH], two[LOOPER_PATH];
+    int k, p0;
+    ans_clear();
+    looper_launch(L, 24, LOOPER_Q_INSTANT, 0);
+    run_blocks(20);
+    for (k = 0; k < 2; k++) {                           /* (two overdubs: two files of the same length) */
+        ans_clear();
+        looper_dub(L, 24, 1, LOOPER_SRC_TRACK1, 0);
+        run_blocks(40);
+        looper_dub(L, 24, 0, 0, 0);
+        a = wait_ans(LOOPER_A_RECORDED, 24);
+        CHECK(a && a->status == LOOPER_OK);
+        if (!a)
+            return;
+        snprintf(k ? two : one, sizeof one, "%s", a->path);
+    }
+    CHECK(strcmp(one, two) != 0);
+    for (k = 0; k < 4; k++) {                           /* (undo, redo, undo, redo) */
+        looper_status(L, &st);
+        p0 = st.lane[3].pos;
+        looper_load(L, 24, k & 1 ? two : one, 2, 1200);
+        blk();
+        looper_status(L, &st);
+        CHECKF(st.lane[3].play == 0 && ((st.lane[3].pos - p0) & 0xFFFF) < 200, "undo %d: play %d pos %d -> %d", k,
+               st.lane[3].play, p0, st.lane[3].pos);
+        run_blocks(10);
+    }
+    looper_stop(L, 3, LOOPER_Q_INSTANT, 0);
+    run_blocks(4);
+    ans_clear();                                        /* Stop while recording (lane 3's slot 23) */
+    looper_rec(L, 23, 0, LOOPER_SRC_TRACK1, 0, 0);
+    for (k = 0; k < 4000; k++) {
+        blk();
+        looper_status(L, &st);
+        if (st.rec[0].slot == 23 && st.rec[0].state == LOOPER_RS_RECORDING)
+            break;
+    }
+    run_blocks(100);
+    looper_rec_end(L, 23, 0);
+    looper_stop(L, 2, LOOPER_Q_BAR, 0);
+    for (k = 0; k < 4000; k++) {
+        blk();
+        looper_status(L, &st);
+        CHECK(st.lane[2].play < 0);
+        if (!st.rec[0].state && !st.rec[1].state)
+            break;
+    }
+    a = wait_ans(LOOPER_A_RECORDED, 23);
+    looper_status(L, &st);
+    CHECKF(a && a->status == LOOPER_OK && a->bars == 1 && st.lane[2].play < 0, "status %d play %d", a ? a->status : -1,
+           st.lane[2].play);
+    looper_launch(L, 23, LOOPER_Q_INSTANT, 0);          /* (and it plays when asked) */
+    run_blocks(4);
+    looper_status(L, &st);
+    CHECK(st.lane[2].play == 7);
+    looper_stop(L, 2, LOOPER_Q_INSTANT, 0);
+    run_blocks(4);
+    looper_load(L, 23, NULL, 0, 0);
+}
+
 /* ---- 9. (hf_looper_10) another project: a recording under way goes (nothing written there, no answer), an answer
  * on its way for the old one never reaches the core, and the old one's loops' names load nothing from memory */
 static void t_proj(void)
@@ -1040,6 +1106,7 @@ int main(void)
     t_round2();
     t_grace();
     t_dub_now();
+    t_505();
     t_proj();
     t_batch2();
     CHECKF(la_engine_allocs == 0, "%ld allocations on the engine's thread", la_engine_allocs);
