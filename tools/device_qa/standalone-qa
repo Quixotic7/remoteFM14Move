@@ -1,13 +1,30 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
-# The QA launcher (tools/device_qa/dq.py puts it on the Move as /data/UserData/remotefm1-qa/standalone): the installed
-# host, on a COPY of the RemoteFM1 folder (/data/UserData/RemoteFM1-qa) with the test API on, so a test run never
-# writes into the owner's projects, states or settings. Started through Schwung's launch-standalone.sh, as the Tools
-# menu starts the real one; with /dev/shm/mr-test present the output is silent and /dev/shm/mr-cmd takes presses.
+# The QA launcher (README here; on the Move as /data/UserData/remotefm1-qa2/standalone): the installed host on COPIES of
+# both folders it writes into, and cut off from everything else:
+#   --root         a copy of RemoteFM1 (projects, states, settings)
+#   --samples-dir  a copy of the Move's sample library, and --takes-dir its RemoteFM1/ (takes, kits, projects' LOOPS: the
+#                  host deletes the loops a project does not use, so without these a run could delete the owner's)
+#   --no-fm1 --no-rtp       no FM-1 (USB-A, Wi-Fi), no USB-A or network MIDI out: nothing connected is played
+#   --screen-reader off     no speech, and Schwung's own setting not touched
+# With /dev/shm/mr-test holding 0 the output is silent and /dev/shm/mr-cmd takes presses: without it this refuses.
 DIR=/data/UserData/schwung/modules/tools/remotefm1
-LOG=/data/UserData/schwung/remotefm1-host.log
-rm -f "$LOG" 2>/dev/null
-if ! : 2>/dev/null >"$LOG"; then LOG=/dev/null; fi
-exec >"$LOG" 2>&1
-echo "launch (QA): uid=$(id -u) dir=$DIR root=/data/UserData/RemoteFM1-qa"
-exec "$DIR/remotefm1-host" --root /data/UserData/RemoteFM1-qa --test-api
+QA=/data/UserData/remotefm1-qa2
+LOG=$QA/host.log
+exec >>"$LOG" 2>&1
+echo "launch (QA): uid=$(id -u)"
+no() { echo "launch (QA): refused: $1"; exit 1; }
+[ "$(cat /dev/shm/mr-test 2>/dev/null)" = 0 ] || no "/dev/shm/mr-test does not hold 0 (the output would be heard)"
+for d in "$QA/RemoteFM1" "$QA/Samples" "$QA/Samples/RemoteFM1"; do
+    [ -d "$d" ] && [ ! -L "$d" ] && [ "$(readlink -f "$d")" = "$d" ] || no "$d is not a folder of its own"
+done
+# every link in the copies must stay inside them (RemoteFM1/audio/rec is one)
+find "$QA/RemoteFM1" "$QA/Samples" -type l | while read -r l; do
+    case "$(readlink -f "$l")" in
+    "$QA"/*) ;;
+    *) echo "$l" ;;
+    esac
+done >"$QA/links-out"
+[ ! -s "$QA/links-out" ] || no "links that leave the copies: $(cat "$QA/links-out")"
+exec "$DIR/remotefm1-host" --root "$QA/RemoteFM1" --samples-dir "$QA/Samples" --takes-dir "$QA/Samples/RemoteFM1" \
+    --no-fm1 --no-rtp --screen-reader off --test-api

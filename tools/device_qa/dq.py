@@ -11,7 +11,7 @@ import io, json, os, subprocess, sys, tarfile
 
 HOST = os.environ.get("DQ_HOST", "ableton@move.local")
 SSH = ["ssh", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes", "-o", "LogLevel=ERROR", HOST]
-QA = "/data/UserData/remotefm1-qa"
+QA = "/data/UserData/remotefm1-qa2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("DQ_OUT", os.path.join(HERE, "..", "..", "build", "device-qa"))
 
@@ -113,7 +113,7 @@ class P:
         return R(d)
 
 
-QROOT = "/data/UserData/RemoteFM1-qa"
+QROOT = "/data/UserData/remotefm1-qa2/RemoteFM1"
 WEB = "http://" + HOST.split("@")[-1] + ":7730"
 FW_X = 1048576 - 7        # the byte of a firmware's memory the tests change (as tests/projfw_e2e.sh does)
 

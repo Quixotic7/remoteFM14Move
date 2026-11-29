@@ -1,45 +1,52 @@
 # On-device QA
 
-Drives the host that runs **on the Move** from a Mac, through Move Remote's test hook, and brings back the real
-screen and status. It tests the installed aarch64 build with its real threads, audio thread and firmware loads; the
-simulator's end-to-end tests (`tests/*.sh`) do not.
+Runs the host that is installed **on the Move**, silent and on copies of the owner's folders, and tests it through Move
+Remote's test hook. It tests the real aarch64 build with its real threads, audio thread and firmware loads; the
+simulator's end-to-end tests (`tests/*.sh`) do not. Reports: `docs/DEVICE-QA-*.md`.
 
 ## What it can and cannot see
 
-- **Sees:** the 128x64 screen (`shot`), `/api/status` (with `--test-api`: the pads' colours as last written), the
-  files the host writes, the host's log, late audio transfers.
-- **Does not see:** the step, button, Track and knob lights; the sound (the hook's output is silent; `peak` and
-  `notes` show that sound was made); how the pads feel. Those need the owner at the Move.
+- **Sees:** the 128x64 screen, `/api/status` (with `--test-api`: the pads' colours too), the files the host writes
+  (takes and loops can be measured), the log, late blocks and transfers.
+- **Does not see:** the step, button, Track and knob lights; the sound by ear; how the pads feel. Those need the owner.
 
-## The owner's data is never used
+## The owner's data is never used: two folders, not one
 
-`standalone-qa` launches the installed host with `--root /data/UserData/RemoteFM1-qa`, a copy of the real folder made
-just before, and `--test-api`. The real `/data/UserData/RemoteFM1` is not opened during a run.
+Projects, states and settings are in `/data/UserData/RemoteFM1` (`--root`). **Takes, kits and the projects' loops are in
+the sample library, `/data/UserData/UserLibrary/Samples/RemoteFM1`, and the host deletes the loop files an open project
+does not use.** A copy of `--root` alone (this tool before 2026-11-29) puts the owner's loops at risk. So:
 
-## A run (ask the owner first: it stops RemoteFM1 on the Move and starts it again)
+- `standalone-qa` runs on copies of both, in `/data/UserData/remotefm1-qa2`, with no FM-1, USB-A or network MIDI and no
+  speech. It refuses to start unless the output is silent, the copies are real folders, and no link leaves them
+  (`RemoteFM1/audio/rec` is one: make it again, pointing into the copy).
+- `qalib.py`'s `guard()` checks the running host's `--root`, its takes folder and the volume before each suite.
+- `sums.sh` checksums every real file before and after. Compare them.
 
-1. Put the files on the Move: `standalone-qa` as `/data/UserData/remotefm1-qa/standalone` (mode 755), `run.py`
-   beside it.
-2. Stop the running host (`kill -TERM`, wait for `/dev/shm/schwung-standalone.lock` to go), copy the data folder
-   (`cp -a /data/UserData/RemoteFM1 /data/UserData/RemoteFM1-qa`), put a file holding `0` at `/dev/shm/mr-test`
-   (the test hook, output at 0 %).
-3. `launch-standalone.sh /data/UserData/remotefm1-qa/standalone`; the log says `test hook: on`.
-4. Drive it with `dq.py` (below). Screens and status land in `build/device-qa/<run>/`, a contact sheet in
-   `build/device-qa/<run>.png`.
-5. Put it back: stop the host, delete `/dev/shm/mr-test`, launch the module's own `standalone`. Check that
-   `POST /api/test/poke` answers 403 (the test API is off) and that the log has no `test hook: on`.
+## A run (ask the owner first; nobody should touch the Move meanwhile)
 
-## dq.py
+Do not run this while RemoteFM1 is open: close it normally first (check that nothing plays or records).
 
-```python
-from dq import *
-p = P("states")                       # a program: every step is timed ON the Move (run.py), so holds are exact
-p.hold_track(1).pad(7); p.track_up(1) # Track 1 held + pad 7 (the owner's pad numbers: 1 top left)
-p.sleep(1.3).both("grid")             # the screen and the status, named "grid"
-r = p.run()
-r.s("grid", "states_open"); r.pad("grid", 1)
-sheet("states")                       # build/device-qa/states.png
-poke(0, 0x5a); rbyte(QROOT + "/states/felucca/state-00.bin")   # a firmware's memory changed, a file read back
-```
+1. Make `/data/UserData/remotefm1-qa2` (a new one; move an old one aside) and `out/` in it. Put `standalone-qa` there as
+   `standalone` (755), with `qalib.py`, `suites.py`, `suites2.py`, `run.py` and `sums.sh`.
+2. `sh ./sums.sh > sums.before`. Then `cp -a` RemoteFM1 to `remotefm1-qa2/RemoteFM1` and `UserLibrary/Samples` to
+   `remotefm1-qa2/Samples`; replace `RemoteFM1/audio/rec` with a link to `remotefm1-qa2/Samples/RemoteFM1`; put
+   `http://127.0.0.1:1` in `RemoteFM1/catalog-url` (no downloads).
+3. Put `0` in `/dev/shm/mr-test` (a new file). Start Schwung's `launch-standalone.sh` with `remotefm1-qa2/standalone`.
+   The log is `remotefm1-qa2/host.log`.
+4. On the Move: `python3 suites.py start owner_play octaves mixer ..` (the `s_*` functions of both files; run the long
+   ones in the background; `after` needs `before` and a restart; `exit` is last). Several use the project the suite
+   before them left open: start with that order. On the Mac: `python3 fetch.py mixer ..` copies the results to
+   `build/device-qa` with a sheet of each suite's screens. **Look at the sheets:** they found what the checks missed.
+5. Close the host (`exit`, or SIGTERM to its exact PID), remove `/dev/shm/mr-test`, run `sums.sh` again and compare.
+   Leave RemoteFM1 as it was found (open or closed).
 
-A knob: two ticks are one FM-1 detent (`p.knob(k, 1, 2)`); an option in a menu takes five ticks a step.
+## Writing a check
+
+- The status is rebuilt about once a second: use `wait()`, never one read straight after a press.
+- **Prove it can fail.** Compare real sound, files or a firmware's own screen, with a control: for example silence when
+  the thing under test is gone. `/api/test/poke` writes a firmware's flash and `peek` reads its working memory, so one
+  does not check the other.
+- Step 13's new project has random firmwares and some play by themselves: unload them before measuring sound.
+- `/api/test/midi`'s track is 1..16; 0 is the pads, played live. Many firmwares answer only on some channels.
+- `dq.py` runs fixed programs from the Mac (through `run.py`), on the same copies. It has no `guard()`: check the
+  running host first. `/data/UserData/remotefm1-qa` is the old, unsafe launcher: never start it.
