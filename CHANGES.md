@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**The FM-1 layout's lower octave at the bottom (asked for, 2026-11-29; rfm1cs e89060c).** The bottom two rows of pads
+play the lower octave and the top two the upper one (they were the other way round). Global settings' **Low Octave**
+(Bottom, the default / Top) brings the old order back; it is saved with the Move's settings.
+
 **The loop keys say what they do; recording stays on the screen (the owner's, 2026-11-29; rfm1cs 56fb50c).** "We need
 some more feedback ... about what each key is doing, and when we are recording ... it's also not very obvious if
 you're overdubbing verses just playing." A panel over the top half shows the lane's state (EMPTY, WAIT, REC, DUB, NEXT,
