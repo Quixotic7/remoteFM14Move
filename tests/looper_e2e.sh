@@ -7,8 +7,8 @@
 #     from the bar; the red pad tapped: it ends at the next bar and plays at once; its WAV in the project's own folder
 #     (Kits/Projects/NN/Loops/1-1 <bpm>bpm <n>b.wav), whole bars long;
 #   - the note let go: the loop still sounds (the mix's peak, the looper's lane);
-#   - step 16: every lane stops at the bar; step 1 (scene 1): lane 1 plays again at the bar; a double click on step 16:
-#     now;
+#   - the loop keys in the Looper view: an overdub, undone and redone while it plays on; stop at the bar, now; play;
+#     clear, undone; a take stopped with Stop kept and silent;
 #   - Track 4 held + the volume knob in the Looper view: the Loops strip's level (the Mixer's fifth);
 #   - the sampler offers its Loops tab (and the Looper source);
 #   - the project saved and duplicated (Copy + project 1, an empty pad): the copy's folder holds Loops/ too;
@@ -95,18 +95,49 @@ wait_for 4 '[ "$(field loop_peak)" -gt 500 ] && [ "$(field peak)" -gt 500 ]' \
     || bad "the loop heard: lane peak '$(field loop_peak)' mix '$(field peak)'"
 shot; cp "$SIM/mr-screen.pbm" build/test-out/loop_playing.pbm
 
-# ---------------------------------------------------------------- step 16, a scene, the strip
-hit 31                                                         # (step 16: stop all, at the bar)
+# ---------------------------------------------------------------- the loop keys (an RC-505's), a scene, the strip
+hold_key() { cmd "note $1 100"; sleep "$2"; cmd "note $1 0"; }
+midi 144 72 110; hit 16; sleep 1.2; hit 16; midi 128 72 0       # (lane 1's key 1, playing: overdub on, off)
+wait_for 8 '[ -n "$(field loop_file)" ] && [ "$(field loop_file)" != "$F" ]'
+F2=$(field loop_file)
+[ -n "$F2" ] && [ "$F2" != "$F" ] && [ "$(nth "$(arr loop_play)" 1)" = 0 ] \
+    && ok "key 1 twice: an overdub, its own file ($F2), the loop plays on" || bad "the overdub: file '$F2' play '$(arr loop_play)'"
+out=""; n=0; want="$F"
+while [ $n -lt 3 ]; do                                         # (held 1 s: undo, redo, undo; it never stops)
+    hold_key 16 1.3; k=0
+    while [ $k -lt 10 ]; do [ "$(nth "$(arr loop_play)" 1)" = 0 ] || out="$out stopped"; sleep 0.05; k=$((k + 1)); done
+    [ "$(field loop_file)" = "$want" ] || out="$out $n:$(field loop_file)"
+    [ "$want" = "$F" ] && want="$F2" || want="$F"; n=$((n + 1))
+done
+[ -z "$out" ] && ok "key 1 held: undo, redo, undo, the loop playing on throughout" || bad "undo / redo:$out"
+hit 17                                                         # (key 2: stop, at the bar)
 wait_for 2 '[ "$(nth "$(arr loop_next)" 1)" = 8 ] || [ "$(nth "$(arr loop_play)" 1)" = -1 ]' \
-    && ok "step 16: lane 1's stop waits for the bar (next '$(nth "$(arr loop_next)" 1)'; a bar line close by: already stopped)" \
-    || bad "step 16: next '$(arr loop_next)' play '$(arr loop_play)'"
-wait_for 6 '[ "$(nth "$(arr loop_play)" 1)" = -1 ]' && ok "at the bar: stopped" || bad "stop all: play '$(arr loop_play)'"
+    && ok "key 2: lane 1's stop waits for the bar (next '$(nth "$(arr loop_next)" 1)'; a bar line close by: already stopped)" \
+    || bad "key 2: next '$(arr loop_next)' play '$(arr loop_play)'"
+wait_for 6 '[ "$(nth "$(arr loop_play)" 1)" = -1 ]' && ok "at the bar: stopped" || bad "the stop: play '$(arr loop_play)'"
 hit 99                                                         # (vertical lanes: scene 1's pad, column 8 on top, at the bar)
 wait_for 6 '[ "$(nth "$(arr loop_play)" 1)" = 0 ]' && ok "scene 1's pad: scene 1 plays again" || bad "scene 1: play '$(arr loop_play)'"
-cmd "note 31 100"; cmd "note 31 0"; cmd "note 31 100"; cmd "note 31 0"   # (a double click: now)
-wait_for 1 '[ "$(nth "$(arr loop_play)" 1)" = -1 ]' && ok "step 16 double clicked: stopped now" \
-    || bad "the double click: play '$(arr loop_play)' next '$(arr loop_next)'"
-hit 92; wait_for 6 '[ "$(nth "$(arr loop_play)" 1)" = 0 ]' || bad "the loop again: play '$(arr loop_play)'"
+hit 17; hit 17                                                 # (again while it waits: now)
+wait_for 1 '[ "$(nth "$(arr loop_play)" 1)" = -1 ]' && ok "key 2 twice: stopped now" \
+    || bad "key 2 twice: play '$(arr loop_play)' next '$(arr loop_next)'"
+r0=$(field loop_recs)
+hit 16; wait_for 6 '[ "$(nth "$(arr loop_play)" 1)" = 0 ]' && [ "$(field loop_recs)" = "$r0" ] \
+    && ok "key 1, stopped: the loop plays, nothing recorded over it" || bad "key 1, stopped: play '$(arr loop_play)' recs $r0 -> '$(field loop_recs)'"
+hold_key 17 2.4
+wait_for 3 '[ "$(field loop_slots)" = 0 ] && [ "$(nth "$(arr loop_play)" 1)" = -1 ]' && ok "key 2 held 2 s: cleared" \
+    || bad "the clear: slots '$(field loop_slots)' play '$(arr loop_play)'"
+hold_key 16 1.3
+wait_for 3 '[ "$(field loop_slots)" = 1 ] && [ "$(field loop_file)" = "$F" ]' && ok "key 1 held: it is back" \
+    || bad "the clear undone: slots '$(field loop_slots)' file '$(field loop_file)'"
+hit 16; wait_for 6 '[ "$(nth "$(arr loop_play)" 1)" = 0 ]' || bad "the loop again: play '$(arr loop_play)'"
+r0=$(field loop_done)                                          # a take in lane 2 stopped with key 2: kept, not playing
+hit 20; wait_for 8 '[ "$(field loop_rec)" = 8 ] && [ "$(field loop_rec_state)" = 2 ]' || bad "lane 2's take: rec '$(field loop_rec)'"
+sleep 0.5; hit 21
+wait_for 8 '[ "$(field loop_done)" -gt "$r0" ]'; sleep 0.5
+[ "$(field loop_slots)" = 257 ] && [ "$(arr loop_play | cut -d, -f1,2)" = "0,-1" ] \
+    && ok "a take stopped with key 2: kept, not playing" || bad "the stopped take: slots '$(field loop_slots)' play '$(arr loop_play)'"
+hold_key 20 1.3                                                # (and undone: its slot empty again)
+wait_for 3 '[ "$(field loop_slots)" = 1 ]' && ok "undone: gone" || bad "the take undone: slots '$(field loop_slots)'"
 m0=$(field loop_mix)
 cmd "cc 40 127"; sleep 0.4; cmd "cc 79 120"; sleep 0.1; cmd "cc 79 120"; sleep 0.1; cmd "cc 40 0"; sleep 0.3
 wait_for 3 '[ "$(field loop_mix)" -lt "$m0" ]' && ok "Track 4 held + the volume knob: the Loops strip ($m0 -> $(field loop_mix))" \
