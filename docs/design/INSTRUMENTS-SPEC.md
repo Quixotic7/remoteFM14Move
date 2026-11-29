@@ -154,3 +154,95 @@ listed. The firmware catalog, its updates and downloads never see them.
 - Commits: small and often, on the two branches; the message's last line
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never stage `docs/move-page-*.png` or `.DS_Store`.
 - The host's core submodule: fetch from the core worktree's path, then `checkout --detach FETCH_HEAD`.
+
+## 6. Decisions (the implementer's, 2026-11-29)
+
+**What says "an instrument".** The id's `sw-` prefix, with the capability on (`rfmv_inst`, the host's `inst_id`). Not the
+list: a module that is missing, or a list not given yet, must not make its slot a firmware's. `rfm_move_fw_t.inst` only
+says which list an entry is in. The engine keeps the catalog's entries first (their indexes stay `rfm_move_fw_installed`'s)
+and the instruments after them, A-Z.
+
+**In the engine** a slot's `on` stays "a firmware runs here: `fw` is valid", and an instrument is a separate pointer
+`SL[s].in` with `on` 0. So every line that reads `fw` behind `on` gives its empty slot's answer for an instrument by
+construction, and what an instrument does have (MIDI, sound, level, states, names) is added line by line.
+
+**The list last used** is `settings.fw_inst`, saved in bit 3 of Popup size's byte (as Low Octave's bit 2): no new size, an
+older core masks it off. The view keeps one bank a scope for each list. The scope (Favorites / All) is one setting; a list
+with no favourites of its own shows All, as today.
+
+**The layout.** `slot[].lay` (settings, project) is always the firmware's and is never written while an instrument is
+there. An instrument's slot has its own, `m->il[s]`, always a note layout: the slot's own when that is one, else Scale, as
+it is loaded. Its changes are kept in `il` and, across a restart, in the saved layout of the slot's track (`tr[].layout`,
+which a note layout has always written): a project's load starts from there. `set_slot_lay` refuses FM-1 and the takeover
+for such a slot, and every reader goes through one function (`rfmv_lay`).
+
+**Knob pages** keep their numbers (TRIG 0, FM-1 1, ENGINE 2, banks 3..6); an instrument's page p is 16 + p, after TRIG. A
+track's remembered page that is not there now falls back when shown: FM-1 or ENGINE to the instrument's first page (none:
+TRIG), an instrument's page to FM-1. A track's **target** is the slot played if the track reaches it and something is
+loaded there, else the lowest loaded slot it reaches; a track the kit plays has none.
+
+**Parameters.** `rfm_move_fx_param_t` gains `imax` (an instrument's values are 0..imax; 0: 127, a list's its words) and
+`nolock`. The host gives a slot's with `rfm_move_inst_module(m, slot, module, values, n)` (a new instance: it holds no
+lock; NULL: none), changed values with `rfm_move_inst_values` (a knob turned in the last 500 ms keeps its own) and a
+parameter that became slow with `rfm_move_inst_nolock`. The core sends one action, `RFM_MOVE_ACT_INST`, with `op` SET
+(the knob's own value; merged, the latest, at `rfm_move_seq_advance`'s start), LOCK (a step's value from its frame on) and
+FREE (back to the knob's own). A whole number's values are its own steps (hi - lo, up to 32767); a float's 0..127, as an
+FX's. The knob's own value is the host's and the module's text of it, not the 0..127 of it: FREE puts back exactly what
+was there.
+
+**Locks** are cc 136 + k, k 0..115, value 0..254 (so `imax` <= 254), on **tracks 1..12 only**. The kit's locks use the
+same numbers on tracks 13..16 and stay there when such a track is routed elsewhere (nothing converts or clears them
+today), so nothing in a lock says which it is; the track is the one thing that cannot change under a clip. So a clip on
+tracks 13..16 never has an instrument's locks, whoever plays it (its held step shows the values dim, its knobs do
+nothing), and the kit never reads tracks 1..12. Copies can carry one into the other's place: a paste, a duplicate or a
+track's copy across that border leaves 136..251 out. A project of a build before this one may hold a kit clip's locks on
+tracks 1..12 (copied there by hand; nothing read them). A project saved here says so in bit 1 of its flags byte (byte 5,
+whose other bits no reader checks); a project without it gets its 136..251 locks on tracks 1..12 removed as it loads, with
+the capability on. So a project that an older build edits and saves loses its instrument locks at its next load here,
+and only them: a stray value on a sound is the worse of the two. A core without the capability keeps the bit it loaded.
+An **older build** loads such a project (136..251 are valid lock numbers in any clip since version 14): it sends
+nothing for them (a clip sends cc < 128 only, the kit reads its own tracks), keeps and copies them, and the slot is a
+missing firmware whose id and sound it keeps.
+
+**When a lock is sounded.** A step is *entered* before its first note that sounds (with that note's frame: early micro
+notes, swing and late notes included), before each later hit of it when another step has been entered since, and at its
+own time (its first note's, else the swung grid) when it has none. Entering a step makes the locks in effect exactly
+that step's: new or changed ones are LOCKed, the rest FREEd. A step that does not play (its condition, chance, a muted
+or not soloed track, a dead step), no step at all, a stop, another clip, another target or the track routed away all
+enter "nothing". Two tracks holding the same parameter: the one let go gives way to the other's value.
+**Schwung renders whole 128-frame blocks** (its header), so a block's messages are given in frame order at that block's
+start: a lock is exact to the block (2.9 ms) and always before its note.
+
+**Which parameters have locks.** Not those past 116 or 255 values; not slow ones; and not one that does not come back:
+the probe sets each parameter elsewhere and back and compares the module's "state" (or, when that changes by itself or
+is not there, every other parameter's value). A preset number that overwrites the rest has no locks, so a lock can never
+change the knob's own sound. A probe cut short leaves the rest of its parameters without locks.
+
+**Threads.** One instance has one owner at a time. *Loading* (dlopen, the init, once a module; create; the restore) and
+*closing* are the storage thread's, before the engine has the pointer and after it has given it away. Between them it is
+the slot's render thread's: the engine only appends to the slot's queue between two blocks (the go / done handshake
+orders it), and the state is read by a turn of that same thread (`rthr_turn`), not by the engine. A slow set hands the
+instance to its worker (a thread made in `inst_open`, so it is SCHED_OTHER as the storage thread is) by one atomic
+owner word; while the worker has it the render thread writes silence and does not enter. Two instances of one module do
+not render at the same time (a priority-inheriting mutex a module, taken only on render threads): Schwung has one audio
+thread, so a module's static scratch is safe there.
+Notes while the worker has it: new notes are dropped, note-offs and everything else are kept and given before the next
+block; if they do not fit, every note it holds is let go, the pedal up.
+
+**The sound on disk** keeps the stores' file names and their .json (its `id`). The `.bin` is `RFM1INST`, a version,
+a kind (1 the module's state text, 2 its parameters as `key=value` lines), the id (32 bytes), the length, an FNV-1a, the
+text. A firmware is never given bytes that start with that, an instrument never bytes that do not, or another id's.
+At most 256 KB; more is refused (logged), the stored one kept. It is written at a firmware's moments and 2 s after its
+last change (30 s while it is only played), when it differs. Locks are let go around the read and set again.
+A stored sound that cannot be read or that the module does not take (it answers with the sound of a new instance
+though the stored one is another) is **not** overwritten: a project's slot fails and keeps its id and file; a load by
+hand starts fresh and moves the old `flash.bin` to `flash-kept.bin`.
+
+**Busy.** The FX's rule (over the budget two seconds running), with a whole slot's number: 60 % of a core
+(`--inst-budget`), the time of every call into it on its render thread. The project keeps its id and its sound, saved
+as it goes.
+
+**Pages from the module itself.** Several modules list no parameters in module.json and answer `get_param`
+"ui_hierarchy" / "chain_params" instead. The probe's child asks; the host plans from the answer (checked as any other
+text) only when module.json gave none. A `max_param` (a SoundFont's preset count) and a preset list (`list_param`,
+`count_param`) are asked for there too, so every preset can be reached.
