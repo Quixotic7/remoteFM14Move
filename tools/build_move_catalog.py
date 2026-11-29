@@ -107,13 +107,20 @@ def atkinson64(img_bytes):
     return bytes(bits)
 
 
-def hosted_only_files():
-    """README.md's table: a dagger after the name marks a hosted-only file (RFM1Manager's README section 6)"""
+def rfm1_name(file):
+    """an .rfm1 file's name without its version (loom-0.20.1.rfm1: loom; the firmware's own id, which has no -)"""
+    return file.split('-', 1)[0]
+
+
+def hosted_only_names():
+    """README.md's table: a dagger after the name marks a hosted-only firmware (RFM1Manager's README section 6), in any
+    version: RemoteFM1FW's nightly sync updates a firmware's file without its README row"""
     try:
         text = open(os.path.join(FW_REPO, 'README.md'), encoding='utf-8').read()
-    except OSError:
+    except OSError as e:
+        log('build_move_catalog: no RemoteFM1FW README (%s): hosted_only is false for every firmware' % e)
         return set()
-    return set(m.group(1) for m in re.finditer(r'^\| `([^`]+\.rfm1)` \|[^|]*†', text, re.M))
+    return set(rfm1_name(m.group(1)) for m in re.finditer(r'^\| `([^`]+\.rfm1)` \|[^|]*\u2020', text, re.M))
 
 
 def main():
@@ -149,7 +156,7 @@ def main():
         cards = json.load(open(os.path.join(FW_REPO, 'catalog', 'catalog.json'), encoding='utf-8'))['firmwares']
     except (OSError, KeyError, ValueError) as e:
         log('build_move_catalog: no RemoteFM1FW card data (%s): no thumbnails' % e)
-    hosted = hosted_only_files()
+    hosted = hosted_only_names()
     only = set(x for x in args.only.split(',') if x)
 
     tried, left = [], []
@@ -264,7 +271,7 @@ def main():
                  description=ascii_text(what or tag or ''), tag=ascii_text(tag or ''),
                  author=f.get('author') or '', license=man.get('license') or f.get('license') or '',
                  source_url=man.get('source_url') or r.get('sourceUrl') or '', beta=bool(f.get('beta')),
-                 hosted_only=r['fileName'] in hosted, rfm1=dict(file=r['fileName'], sha256=r['sha256'], size=r['size']),
+                 hosted_only=rfm1_name(r['fileName']) in hosted, rfm1=dict(file=r['fileName'], sha256=r['sha256'], size=r['size']),
                  rfm1m=dict(name=so, sha256=files[0]['sha256'], size=files[0]['size']),
                  skin=[n for n in names if '.rfm1skin' in n], licenses=base + '.licenses.txt' in names,
                  files=files)
