@@ -103,7 +103,7 @@ An empty slot's Loop and Loop Mix pages show it empty (round 2); its loop knobs 
 = 0 dB (a 0.5 dB detent, the shared level popup `rfmv_level_popup`): a loop's ("Loop 2-3 Level"), a lane's ("Lane 2
 Level": every lane and the strip as siblings), the strip's ("Loops Level").
 
-**Popups:** Pitch (the value, a bar from the middle), Length (the bars recorded, those played filled: board E), Start
+**Popups** (2026-11-29, one size whatever the value: the number at 3x, its unit at 2x): Pitch (the value, a bar from the middle), Length (the bars recorded, those played filled: board E), Start
 (a bar's 16 steps, the start on: board F), Source ("Played 2", "Track 1" .. : Track 1..3's button bright: board H),
 Pan and the sends (a bar).
 
@@ -131,7 +131,7 @@ or "bar/bars" (fixed), the beat marks (Open), the bar's wave growing, the source
 Every loop's voice: its level, pan and mute, its own sends 1..3 (after its level and pan), then its lane's level,
 then the **Loops strip** (level, pan, sends 1..3, the volume knob's master: the firmwares' and the kit's audio taper),
 into the mix before the FX returns, beside the kit's bus (`looper_render_bus`). The strip is the Mixer's fifth (knob
-5; its screen's fifth strip "Loop"; pad column 5 stays the Mixer's choice pads) and `MIX` slot 4. The looper's own
+5, pad column 5; 2026-11-29: its live meter "L", the choices on columns 6-8) and `MIX` slot 4. The looper's own
 block is the recorder's Looper stream (the sampler's Source Looper, now offered) and the Loops source. Nothing plays
 any other way: no preview, no audition. Each voice fades in 3 ms on a launch (a recorded loop's own start: none) and
 out 10 ms on a stop; a loop's seam (its cycle's ends) is faded 2 ms each side.

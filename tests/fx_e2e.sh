@@ -137,7 +137,7 @@ cmd "cc 71 3"; sleep 0.4
 wait_for 3 '[ "$(field level0)" = 59 ]' && mix | grep -q '"level":59' \
     && ok "the page set slot 1's level to 50 in the core; the Move's knob 1 then made it 59 (3 detents of 0.5 dB, rfm1cs 2026-11-26), and the page sees 59" \
     || bad "level: $(field level0)"
-press "note 89"; cmd "cc 71 5"; sleep 0.4   # (0.5.0 Mixer: the right 4 x 4's Send 2, then knob 1 for slot 1)
+press "note 90"; cmd "cc 71 5"; sleep 0.4   # (0.5.0 Mixer; 2026-11-29: Send 2 on column 7; then knob 1 for slot 1)
 wait_for 3 'mix | grep -q "\"sends\":\[100,5,0\]"' && ok "the Move's Mixer: Send 2 picked (its pad), knob 1 sets slot 1's: the page's sends follow (100, 5, 0)" \
     || bad "the Move's send: $(mix | grep -o '"sends":\[[0-9,]*\]' | head -1)"
 tap "cc 43"   # (a Track 1 tap: out of the view, slot 1 played)

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**The Mixer's live meters; looper values in one size (the owner's, 2026-11-29; rfm1cs 43dacdf).** "The Mixer page no
+longer shows nice mix meters for each track": the Loops strip had squeezed the Mixer. It now has a tall meter that
+moves with each track (the three firmwares, the kit, the loops), marks at its level, and a pad column for each under
+its knob; Level / Pan / Send 1-3 move to pad columns 6-8 (design: AbletonMove/mixer-design-r1, A). `mixer_tick` gives
+the core each track's peak 25 times a second, only while the Mixer shows, with the volume knob taken out so the meters
+show the mix at any listening level. Looper popups no longer change text size with the value. looper_e2e: the Loops
+meter moves alone, stays put when the volume knob turns, and stops when the Mixer closes.
+
 **The owner's first try of the step looper on the Move (2026-11-29; rfm1cs 3dc760a, ChoralRoot 0.46.1).** "I can't get
 it to record loops easily or move to the next loop and once I do, it is off time." Next (key 4 held) now holds while
 the lane plays: key 1 records in the slot it picked (it did nothing at all) and pulses red until it does. Off time:

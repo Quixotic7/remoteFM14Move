@@ -142,6 +142,30 @@ m0=$(field loop_mix)
 cmd "cc 40 127"; sleep 0.4; cmd "cc 79 120"; sleep 0.1; cmd "cc 79 120"; sleep 0.1; cmd "cc 40 0"; sleep 0.3
 wait_for 3 '[ "$(field loop_mix)" -lt "$m0" ]' && ok "Track 4 held + the volume knob: the Loops strip ($m0 -> $(field loop_mix))" \
     || bad "the strip's level: $m0 -> '$(field loop_mix)'"
+# ---------------------------------------------------------------- the Mixer's live meters (2026-11-29)
+[ "$(field mt_on)" = 0 ] && ok "not the Mixer: no meters kept" || bad "meters elsewhere: '$(field mt_on)'"
+cmd "cc 40 127"; cmd "cc 40 0"                                 # (Track 4: the Looper -> the Mixer; the loop plays on)
+wait_for 3 '[ "$(field mt_on)" = 1 ]' || bad "the Mixer: mt_on '$(field mt_on)'"
+top() {   # the loops' highest meter (dB x 10) over 5 s (more than its bar), the others' in $oth
+    hi=-400; oth=-400; k=0
+    while [ $k -lt 50 ]; do
+        v=$(field mt4); [ "${v:--400}" -gt $hi ] && hi=$v
+        for q in mt0 mt1 mt2 mt3; do v=$(field $q); [ "${v:--400}" -gt $oth ] && oth=$v; done
+        sleep 0.1; k=$((k + 1))
+    done
+}
+d0=$(field mt_draws); top; h1=$hi; o1=$oth
+[ "$h1" -gt -400 ] && [ "$o1" = -400 ] && [ "$(field mt_draws)" -gt "$d0" ] \
+    && ok "the loop plays: the Loops meter moves ($h1), the other four silent" || bad "the meters: loops $h1 others $o1 draws $d0 -> $(field mt_draws)"
+shot; cp "$SIM/mr-screen.pbm" build/test-out/loop_meters.pbm
+g0=$(field master); k=0
+while [ $k -lt 12 ]; do cmd "cc 79 124"; k=$((k + 1)); done    # (the volume knob down)
+sleep 0.5; g1=$(field master); top; dd=$((hi - h1))
+[ "${g0:-0}" != "${g1:-0}" ] && [ "${dd#-}" -le 15 ] \
+    && ok "the volume knob ($g0 -> $g1): the meter stays ($h1, $hi)" || bad "the meter and the volume knob: $g0 -> $g1, $h1 -> $hi"
+cmd "cc 40 127"; sleep 0.4; hit 95; cmd "cc 40 0"              # (Track 4 held + pad 4: the Looper again)
+wait_for 3 '[ "$(field mt_on)" = 0 ] && [ "$(field loop_shown)" = 1 ]' && ok "back in the Looper: no meters kept" \
+    || bad "left the Mixer: mt_on '$(field mt_on)' looper '$(field loop_shown)'"
 press 85; sleep 0.5                                            # (stopped: the loop silent, kept)
 
 # ---------------------------------------------------------------- the project: saved, duplicated, a second start
