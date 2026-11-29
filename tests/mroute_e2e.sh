@@ -55,6 +55,13 @@ play
 f2=$(notes 1)
 [ "$(mroute)" = "0,0,0" ] && [ "$f2" = "$f1" ] && ok "the route taken away: Felucca hears no more" \
     || bad "unrouted: routes '$(mroute)', Felucca's notes $f1 -> $f2"
+# (2026-11-29, the owner's) on the Move: Routing, firmware 1's pad held + Out, the bottom right pad; the pad under the
+# firmwares is the kit's now, no route
+cmd "cc 40 127"; cmd "cc 40 0"; sleep 1; cmd "cc 40 127"; cmd "cc 40 0"; sleep 1
+cmd "note 94 100"; sleep 0.2; cmd "note 70 100"; cmd "note 70 0"; sleep 0.4; r1=$(mroute)
+cmd "note 75 100"; cmd "note 75 0"; sleep 0.4; r2=$(mroute); cmd "note 94 0"
+[ "$r1" = "0,0,0" ] && [ "$r2" = "8,0,0" ] && ok "the Move's Routing: firmware 1 held + the bottom right pad: Out ($r2); + the kit's: nothing" \
+    || bad "the Move's Out: the kit's pad '$r1', the bottom right one '$r2'"
 cmd quit; wait $HOST
 echo "mroute_e2e: $checks checks, $fail failed"
 [ $fail = 0 ]

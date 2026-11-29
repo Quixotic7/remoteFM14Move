@@ -140,6 +140,18 @@ wait_for 3 '[ "$(field level0)" = 59 ]' && mix | grep -q '"level":59' \
 press "note 90"; cmd "cc 71 5"; sleep 0.4   # (0.5.0 Mixer; 2026-11-29: Send 2 on column 7; then knob 1 for slot 1)
 wait_for 3 'mix | grep -q "\"sends\":\[100,5,0\]"' && ok "the Move's Mixer: Send 2 picked (its pad), knob 1 sets slot 1's: the page's sends follow (100, 5, 0)" \
     || bad "the Move's send: $(mix | grep -o '"sends":\[[0-9,]*\]' | head -1)"
+cmd "cc 14 1"; sleep 0.4   # (2026-11-29, the owner's: the jog picks what the knobs set, as the pads; here Send 3, its end)
+wait_for 3 'mix | grep -q "\"mixpar\":4"' && cmd "cc 14 1" && sleep 0.4 && mix | grep -q '"mixpar":4' \
+    && ok "the Mixer's jog: Send 2 -> Send 3, and it stops there" || bad "the jog: $(mix | grep -o '"mixpar":[0-9]*')"
+pl() { [ "$(field seq_playing)" = "$1" ]; }
+pl 0 || bad "playing before Play in the Mixer"
+press "cc 85"; wait_for 3 'pl 1' && [ "$(field fx_page)" = 3 ] && ok "Play in the Mixer: the transport runs, the Mixer stays" \
+    || bad "Play in the Mixer: playing '$(field seq_playing)' page '$(field fx_page)'"
+press "cc 85"; wait_for 3 'pl 0' && ok "again: stopped" || bad "Play again: playing '$(field seq_playing)'"
+sleep 0.6; tap "cc 40"   # (Routing)
+press "cc 85"; wait_for 3 'pl 1' && [ "$(field fx_page)" != 3 ] && ok "Play in Routing: the transport runs" \
+    || bad "Play in Routing: playing '$(field seq_playing)' page '$(field fx_page)'"
+press "cc 85"; wait_for 3 'pl 0' || bad "Routing, Play again: still playing"
 tap "cc 43"   # (a Track 1 tap: out of the view, slot 1 played)
 
 # ---- 3 slots, 3 MIDI FX, 3 audio FX, all playing: no late block

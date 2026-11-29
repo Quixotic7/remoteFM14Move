@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**The Mixer and Routing (the owner's, 2026-11-29; rfm1cs e83e5dd).** Play and Shift + Play work in both, with Play's
+light. The Mixer's jog steps through Level, Pan and Send 1-3, as their pads. Routing's screen shows the Kit; its pad is
+under the firmwares (column 3), and the MIDI routes' Out pad is the bottom right one. fx_e2e and mroute_e2e press them.
+
 **The FM-1 layout's lower octave at the bottom (asked for, 2026-11-29; rfm1cs e89060c).** The bottom two rows of pads
 play the lower octave and the top two the upper one (they were the other way round). Global settings' **Low Octave**
 (Bottom, the default / Top) brings the old order back; it is saved with the Move's settings.
