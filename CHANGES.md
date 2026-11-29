@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**The owner's first try of the step looper on the Move (2026-11-29; rfm1cs 3dc760a, ChoralRoot 0.46.1).** "I can't get
+it to record loops easily or move to the next loop and once I do, it is off time." Next (key 4 held) now holds while
+the lane plays: key 1 records in the slot it picked (it did nothing at all) and pulses red until it does. Off time:
+ChoralRoot 0.46 kept its own tempo whenever its takeover was hidden, so a loop recorded from it drifted against
+RemoteFM1's bars; 0.46.1 (development build; `claude/tk-follow-host` f410395a) follows RemoteFM1's tempo and beat
+shown or hidden, whatever its MIDI Clock setting, and joins in phase. The host tells a freshly booted firmware with a
+takeover that this host has takeovers (`fw_tk_state(0)`, as a restore did), and snapsafe.h knows the build.
+tests/cr_hid_sync_e2e.sh: the takeover hidden, the tempo changed on the Move, every beat still on the song position.
+A working-memory snapshot is one build's, so 0.46.1 opens a project from ChoralRoot's saved session: SAVE held in
+0.46 first (its global save) brings the same chords and level back (checked on a copy of the owner's project).
+
 **The Help panel (the owner's review card on stale help, 2026-11-28; README "The page").** The page's header has a
 **?** cap: off by default, remembered in the browser. On, a small floating card (a bottom sheet on the phone) shows
 the help page for what you are doing on the Move right now and follows you live: the kit's Warp page lights the kit's

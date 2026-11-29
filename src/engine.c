@@ -2067,6 +2067,9 @@ static int slot_boot(int s, fw_inst_t *pre, const uint8_t *flash, uint32_t n, co
         fw_destroy(&sl->fw);
         return -1;
     }
+    if (!restored && sl->fw.tk_ptr)   /* (as a restore does: its takeover not shown yet. It also says this host has
+                                       * takeovers: ChoralRoot 0.46.1 follows the Move's clock from here, shown or not) */
+        fw_tk_state(&sl->fw, 0, 0, 0);
     sl->on = 1;
     sl->restored = restored ? 1u : 0u;
     snprintf(sl->so, sizeof sl->so, "%s", so);
