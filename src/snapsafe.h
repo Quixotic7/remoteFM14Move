@@ -61,6 +61,7 @@ static const snapsafe_t SNAPSAFE[] = {
     { "44d8325987d6617c5b36a83c53e73707d2035f02d9e59dc91f317d6e276b40cf", 8, 4 },   /* csfm1-0.18.5.rfm1 */
     { "489345ddb2037f4e7e36bf8c41491a7cdbc9cebf1efc5bfae047e4fc19483899", 8, 4 },   /* guitchordi-0.1.0-beta.1.rfm1 */
     { "4b5f6ba72476ccc48b1bd90a8a9ce021eb5797ee4839cdf3763a9223b74d3068", 8, 4 },   /* niagaradrift-0.3.1.rfm1 */
+    { "4badb4ab13d7869a0974a8b0b2edb70ba3e0696dcc04669c1d861ea50bee4372", 8, 4 },   /* choralroot-0.46.1.rfm1 */
     { "4d46201cd31dfdbd6c9cea584b8b1d4c037aba69d4ef2c576c4dad313a1a5d26", 8, 4 },   /* choralroot-0.41.rfm1 */
     { "4d97e7ca4546fa91811720bdfed16ff342148c7fc3867befeaaaa5fdf13eda1c", 8, 4 },   /* carnacos-0.9.6.rfm1 */
     { "4e7375d7e6848b6a5989b9e71ec36b22fb0d439a202b0ad3141c8d8759c11de4", 8, 4 },   /* fizz-0.12.0-beta.19.rfm1 */
@@ -169,7 +170,6 @@ static const snapsafe_t SNAPSAFE[] = {
     { "d1f4f30b78b15c70c9388af5c9ab79f2dfabf307887561b5df13aa125dcbc792", 8, 4 },   /* stallion-1.1.rfm1 */
     { "d3a634d704a62a4e35f2680a3553b658b7457d64a2b3932cd80b6a109de81ea6", 8, 4 },   /* mope1-0.4.1.rfm1 */
     { "d44e7f4cb0f836c5597cf9255a4f116ae640a3b7f117bacd15aeeabc388cc93e", 8, 4 },   /* trapstationos-1.1.0.2.rfm1 */
-    { "d471e581feab5dba3d930b29790cf3acd63425755cac0324795143fbd0f43658", 8, 4 },   /* choralroot-0.46.1.rfm1 */
     { "d4fd46bcbc59bc1df7820b519c42e95425115af0728f4c0432483bb72241061c", 8, 4 },   /* zen1-1.2.rfm1 */
     { "d6e96ac176cde899c7d406319afeae9a4c5f202e41ce5a3b0d400415e7acf05e", 8, 12 },   /* golf-1.0.rfm1 */
     { "d7e9245c34bbbdb1f0784d51aea91e4885cab178dcc5d19dfd1230c1880c8ce2", 8, 4 },   /* morse-0.8.rfm1 */
