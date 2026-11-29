@@ -132,10 +132,21 @@ wait_for 3 '[ "$(field loop_slots)" = 1 ] && [ "$(field loop_file)" = "$F" ]' &&
 hit 16; wait_for 6 '[ "$(nth "$(arr loop_play)" 1)" = 0 ]' || bad "the loop again: play '$(arr loop_play)'"
 r0=$(field loop_done)                                          # a take in lane 2 stopped with key 2: kept, not playing
 hit 20; wait_for 8 '[ "$(field loop_rec)" = 8 ] && [ "$(field loop_rec_state)" = 2 ]' || bad "lane 2's take: rec '$(field loop_rec)'"
-sleep 0.5; hit 21
+row0() { shot; sed -n 3p "$SIM/mr-screen.pbm" | tr -cd 1 | wc -c | tr -d ' '; }   # (the pixels lit on the screen's top row)
+sleep 2.3; cmd "cc 40 127"; sleep 0.4; hit 94; cmd "cc 40 0"; sleep 1   # (Track 4 held + pad 3: the Kit view, it records on)
+wait_for 3 '[ "$(field kit_shown)" = 1 ]' || bad "the Kit view: '$(field kit_shown)'"
+p1=$(row0); sleep 3; p2=$(row0); cp "$SIM/mr-screen.pbm" build/test-out/loop_strip.pbm
+[ "$(field loop_rec_state)" = 2 ] && [ "$p1" -gt 110 ] && [ "$p2" -gt 110 ] \
+    && ok "recording, in the Kit view: the REC strip stays on top ($p1, $p2 of 128 lit)" \
+    || bad "the strip: $p1, $p2 lit, rec state '$(field loop_rec_state)'"
+cmd "cc 40 127"; sleep 0.4; hit 95; cmd "cc 40 0"; sleep 0.5   # (the Looper again)
+hit 21
 wait_for 8 '[ "$(field loop_done)" -gt "$r0" ]'; sleep 0.5
 [ "$(field loop_slots)" = 257 ] && [ "$(arr loop_play | cut -d, -f1,2)" = "0,-1" ] \
     && ok "a take stopped with key 2: kept, not playing" || bad "the stopped take: slots '$(field loop_slots)' play '$(arr loop_play)'"
+cmd "cc 40 127"; sleep 0.4; hit 94; cmd "cc 40 0"; sleep 2.5   # (the take over: no strip in the Kit view)
+p1=$(row0); [ "$p1" -lt 60 ] && ok "the take over: the strip is gone ($p1 lit)" || bad "the strip after the take: $p1 lit"
+cmd "cc 40 127"; sleep 0.4; hit 95; cmd "cc 40 0"; sleep 0.5
 hold_key 20 1.3                                                # (and undone: its slot empty again)
 wait_for 3 '[ "$(field loop_slots)" = 1 ]' && ok "undone: gone" || bad "the take undone: slots '$(field loop_slots)'"
 m0=$(field loop_mix)

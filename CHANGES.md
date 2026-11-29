@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**The loop keys say what they do; recording stays on the screen (the owner's, 2026-11-29; rfm1cs 56fb50c).** "We need
+some more feedback ... about what each key is doing, and when we are recording ... it's also not very obvious if
+you're overdubbing verses just playing." A panel over the top half shows the lane's state (EMPTY, WAIT, REC, DUB, NEXT,
+PLAY, STOP), its bar and what each key does now, while a loop key is held and for 2 s after. WAIT, REC and DUB then
+stay as a 10-row strip over any view; it steps aside while a knob is in use. Overdubbing steps are red with the lane's
+colour moving through them (design: AbletonMove/loopkeys-design-r1, A). looper_e2e: the strip in the Kit view while a
+take records, gone after it.
+
 **The Mixer's live meters; looper values in one size (the owner's, 2026-11-29; rfm1cs 43dacdf).** "The Mixer page no
 longer shows nice mix meters for each track": the Loops strip had squeezed the Mixer. It now has a tall meter that
 moves with each track (the three firmwares, the kit, the loops), marks at its level, and a pad column for each under

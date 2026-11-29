@@ -497,10 +497,11 @@ Play.
     touched or turned while it was held. The action carries the press's age (`ago_ms`); the host quantizes from the
     press, so a quick tap (released within ~150 ms) is no later than a press-time action: the bar hides it.
 - **The lights** (at the step LEDs' own rate; only changes go out): playing: a key a quarter of the loop, the one now
-  in the lane's colour, the others dim; overdub on: that key blinks fast (white); waiting to start or stop: blinking;
+  in the lane's colour, the others dim; overdub on: the others red (2026-11-29; was: that key blinking white); waiting to start or stop: blinking;
   recording: the bars done red, the bar now blinking red; armed: the group blinking, key 1 red; a loop stopped: dim;
   empty: very dim; a held key: white. Shift or a Track held: the shortcuts' lights.
-- **The screen:** a change's overlay (rows 0..10, 1.2 s): "Lane 2 REC", "Lane 1 Dub on", "Lane 3 > 3-2", "Lane 4
+- **The screen** (replaced 2026-11-29 by the panel and the strip: the core's README, "The loop keys' panel and
+  strip"): a change's overlay (rows 0..10, 1.2 s): "Lane 2 REC", "Lane 1 Dub on", "Lane 3 > 3-2", "Lane 4
   Stop"; while a group key is held its keys' jobs ("L2 Rec Dub Replace Play"); with the volume knob the lane's level.
   No text on the LEDs.
 - Loops record from each lane's Source, default **Played** (in the FM-1 layout: the firmware played).
