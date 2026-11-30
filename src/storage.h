@@ -107,21 +107,24 @@ enum {
     J_SYNC,               /* nothing: back as it came (every job posted before it is done) */
     J_STATE_IMPORT,       /* slot, index, id, path (a folder: s.bin, s.json, s.mem: a state file the page sent), total
                            * (the firmware's flash size), value 1: also loaded (obj, as J_STATE_PASTE's): that state
-                           * replaced (the old one's files gone first, then the .mem and .json put in, the .bin last:
-                           * renames, one file system); back as J_STATE_PASTE's (err on a failure) */
+                           * replaced (its image first, so one is always there; a new one's last: renames, one file
+                           * system); back as J_STATE_PASTE's (err on a failure) */
     J_PROJECT_DUP,        /* index (a stored project), value (an empty slot): its FX state and firmware copies copied
                            * there, then its blob through the store (R_PROJECT_STORED); back with err on a failure */
     J_PROJECT_INFO,       /* index: that stored project's blob read (as the store reads it): back with data/len (none:
                            * nothing there), value -1 the file unreadable, -2 a newer project file than this host reads */
     /* (instruments, inst.h) with imod set J_FW_OPEN, J_STATE_LOAD, J_STATE_PASTE, J_STATE_IMPORT and J_PFW_OPEN make
      * an instrument instead (ptr: an inst_t), its data an image of its own (inst_img_*), no obj, no snap. A firmware
-     * is never given an image that is an instrument's, nor the other way round: the bytes themselves say which. A
-     * stored sound that is not read or not taken: ptr NULL with err, the file left as it is; J_FW_OPEN (by hand)
-     * moves its flash.bin to flash-kept.bin and starts fresh (ok 2) */
+     * is never given an image that is an instrument's, nor the other way round: the bytes themselves say which (a
+     * missing or wrong .json is no reason not to use an image whose header is this one's). ptr NULL with err: not
+     * loaded; J_PFW_OPEN: the slot empty, its id and the files stay (what is there and cannot be used is kept before
+     * anything is written over it: keep.h). A sound it does not say it took: it plays, memwhy says so, and the same.
+     * J_FW_OPEN (by hand), and J_PFW_OPEN's path2: ok 1 the stored sound, 0 none there, 2 one there that could not be
+     * used (memwhy why): it starts fresh. An instance back in ptr is the engine's: J_INST_CLOSE when it is not wanted */
     J_INST_CLOSE,         /* ptr: an inst_t the engine gave up: its last sound (locks let go) written to path, aux_path
                            * and path2 where set, text the .json beside each; then destroyed (no result) */
     J_PROJECT_IMPORT,     /* index, path (a folder: p.rfmmove, p.fx.json, p.fwK.bin / .json / .mem): the project
-                           * there replaced (the old one gone first, the blob last, through the store); back with err */
+                           * there replaced (all of it or none: keep.h; the blob last, through the store); back with err */
 };
 enum { STA_LOAD = 0, STA_NEW = 1, STA_UNDO = 2 };   /* J_STATE_LOAD's act */
 typedef struct st_job {

@@ -4,6 +4,7 @@
 #include "storage.h"
 #include "fx.h"
 #include "inst.h"
+#include "keep.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -55,6 +56,7 @@ int st_init(const char *root)
     st_mkdirs(p);
     st_path(p, sizeof p, "move/projects");
     st_mkdirs(p);
+    keep_recover(g_root);                                /* (a project's change the last run was stopped in) */
     st_path(p, sizeof p, "catalog");
     st_mkdirs(p);
     /* the Fantasy CFW folder (FM1VST docs/VIRTUAL-CARTS.md section 3): audio/ (every cart reads it), code/<id>/ and
@@ -97,34 +99,7 @@ void st_path(char *out, size_t cap, const char *fmt, ...)
 
 int st_write(const char *path, const void *b, size_t n)
 {
-    char tmp[ST_PATH + 8];
-    int fd;
-    ssize_t w = 0;
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        char dir[ST_PATH], *slash;
-        snprintf(dir, sizeof dir, "%s", path);
-        if ((slash = strrchr(dir, '/'))) {
-            *slash = 0;
-            st_mkdirs(dir);
-        }
-        fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-        if (fd < 0)
-            return -1;
-    }
-    while ((size_t)w < n) {
-        const ssize_t k = write(fd, (const uint8_t *)b + w, n - (size_t)w);
-        if (k <= 0) {
-            close(fd);
-            unlink(tmp);
-            return -1;
-        }
-        w += k;
-    }
-    fsync(fd);
-    close(fd);
-    return rename(tmp, path) == 0 ? 0 : -1;
+    return keep_put(path, b, n) == 0 && keep_in_place(path) == 0 ? 0 : -1;
 }
 
 uint8_t *st_read(const char *path, size_t *n)
@@ -432,6 +407,8 @@ static void post_result(st_job_t *j);
 
 static void proj_path(char *out, size_t cap, int slot) { st_path(out, cap, "move/projects/move-project-%02d.rfmmove", slot + 1); }
 
+static int g_io_ok;                                      /* the store's last write or remove was done */
+
 static int io_read(void *ctx, int slot, uint8_t *out, uint32_t cap)
 {
     char p[ST_PATH];
@@ -462,14 +439,16 @@ static int io_write(void *ctx, int slot, const uint8_t *b, uint32_t n)
     if (!(len = rfm1cs_file_pack(&e, 1, RFM1CS_FILE_ONE, g_pfile, sizeof g_pfile)))
         return -1;
     proj_path(p, sizeof p, slot);
-    return st_write(p, g_pfile, len);
+    g_io_ok = st_write(p, g_pfile, len) == 0;
+    return g_io_ok ? 0 : -1;
 }
 static int io_remove(void *ctx, int slot)
 {
     char p[ST_PATH];
     (void)ctx;
     proj_path(p, sizeof p, slot);
-    return unlink(p) == 0 || errno == ENOENT ? 0 : -1;
+    g_io_ok = unlink(p) == 0 || errno == ENOENT;
+    return g_io_ok ? 0 : -1;
 }
 void st_fx_state_path(char *out, size_t cap, int slot) { st_path(out, cap, "move/projects/move-project-%02d.fx.json", slot + 1); }
 static void io_loaded(void *ctx, int slot, const uint8_t *b, uint32_t n)
@@ -653,16 +632,6 @@ static uint32_t g_sbuf_n;
 static size_t g_sbuf_mem_n;
 static char g_sbuf_id[RFM_MOVE_FW_ID_MAX];
 
-static void unlink_copy(const char *bin)   /* a copy, its .json and its working memory */
-{
-    char p[ST_PATH + 8];
-    unlink(bin);
-    pm_json_path(p, sizeof p, bin);
-    unlink(p);
-    ms_path(p, sizeof p, bin);
-    unlink(p);
-}
-
 /* ---- the working memory beside an image (memsnap.h, README "The working memory") */
 /* a .mem file's bytes (b, n) for an instance of the module sha (its .rfm1's SHA-256) booting the image img: decoded,
  * or NULL with why (not this module's, not this image's: the .bin was written without it since, damaged) */
@@ -698,29 +667,11 @@ static ms_snap_t *mem_read(const char *bin, const char *sha, const uint8_t *img,
     free(b);
     return m;
 }
-/* an image and its working memory's file (enc NULL: none, an older .mem there removed) written as bin and .mem, and
- * the .json: js (with the image's hash; NULL none), jm the same with the .mem's (used when the .mem was written). 0, -1
- * (the image not written) */
+/* an image, its .mem (enc NULL: none, an older one removed) and its .json (js, or jm with the .mem): keep.h. 0, -1 */
 static int image_write(const char *bin, const uint8_t *img, uint32_t n, const uint8_t *enc, size_t en, const char *js,
                        const char *jm)
 {
-    char p[ST_PATH + 8];
-    int with = 0;
-    ms_path(p, sizeof p, bin);
-    if (enc && st_write(p, enc, en) == 0)
-        with = 1;
-    else
-        unlink(p);
-    if (st_write(bin, img, n) != 0) {
-        fprintf(stderr, "storage: cannot write %s: %s\n", bin, strerror(errno));
-        return -1;
-    }
-    if (js) {
-        const char *t = with && jm ? jm : js;
-        pm_json_path(p, sizeof p, bin);
-        st_write(p, t, strlen(t));
-    }
-    return 0;
+    return keep_write(bin, img, n, 1, enc, en, js, jm);
 }
 /* the .json texts for image_write: text with the image's hash (*js), and with the .mem's too (*jm, when enc) */
 static void image_json(const char *text, const uint8_t *img, uint32_t n, const uint8_t *enc, size_t en, char **js,
@@ -853,58 +804,88 @@ static int copy_file(const char *from, const char *to)   /* (st_copy without its
     free(b);
     return rc;
 }
-static void copy_pair(const char *from, const char *to)   /* a copy, its .json and .mem: from replaces to (none: to gone) */
+/* the store's own work for a project, its change done (or not) with it: 1 its file is the new one (or gone) */
+static int proj_store(int act, int slot, int value, const uint8_t *b, uint32_t n)
 {
-    char fj[ST_PATH + 8], tj[ST_PATH + 8];
-    pm_json_path(fj, sizeof fj, from);
-    pm_json_path(tj, sizeof tj, to);
-    if (copy_file(from, to) != 0 || copy_file(fj, tj) != 0)
-        unlink_copy(to);
-    else {   /* (the working memory, when the copy has one) */
-        ms_path(fj, sizeof fj, from);
-        ms_path(tj, sizeof tj, to);
-        if (copy_file(fj, tj) != 0)
-            unlink(tj);
-    }
+    g_io_ok = 0;
+    return rfm1cs_store_request(&g_store, act, slot, value, b, n) > 0 && g_io_ok;
 }
-/* a project's firmware copies (projmem.h) with the project buffer: a delete drops them, a cut moves them into the
- * buffer, a copy copies them there, a paste writes the buffer's for the target; a save drops the copy of a slot the
- * saved blob holds empty (a missing firmware's copy stays: the blob still names it) */
-static void proj_files(const st_job_t *j)
+/* a project's firmware copies (projmem.h; an instrument's too) with the project buffer: a delete drops them, a cut
+ * moves them into the buffer, a copy copies them there, a paste writes the buffer's for the target; a save drops the
+ * copy of a slot the saved blob holds empty (a missing firmware's copy stays: the blob still names it). And the store's
+ * own work with it, so that all of it is done or none: the project's file is the commit point (keep.h), and nothing
+ * that could not be copied is deleted. The buffer is made beside the old one first */
+static void proj_job(const st_job_t *j)
 {
-    char a[ST_PATH], b[ST_PATH], p[ST_PATH];
-    int s;
-    kit_files(j->act, j->index, 0);   /* (round C: the kit's own sounds' folder too) */
+    const int act = j->act, cut_ = act == RFM_MOVE_ACT_PROJECT_CUT, copy = cut_ || act == RFM_MOVE_ACT_PROJECT_COPY;
+    const int paste = act == RFM_MOVE_ACT_PROJECT_PASTE, del = act == RFM_MOVE_ACT_PROJECT_DELETE;
+    const int tx = (cut_ || del || paste) && j->index >= 0 && j->index < RFM1CS_SLOTS;
+    char a[ST_PATH], b[ST_PATH], c[ST_PATH], p[ST_PATH];
+    int s, ok = 1;
     proj_path(p, sizeof p, j->index);
-    for (s = 0; s < PM_SLOTS; s++) {
+    if ((copy && access(p, F_OK) != 0) || (paste && !g_store.clip_len)) {   /* (nothing there: the buffer as it was; an
+                                                                             * empty buffer: nothing pasted) */
+        rfm1cs_store_request(&g_store, act, j->index, j->value, j->data, j->len);
+        return;
+    }
+    if (tx && keep_begin(g_root, j->index) != 0)
+        return;                                          /* (nothing changed) */
+    for (s = 0; s < PM_SLOTS && ok && (copy || paste); s++) {
         pm_copy_path(a, sizeof a, g_root, j->index, s);
         pm_clip_path(b, sizeof b, g_root, s);
-        switch (j->act) {
-        case RFM_MOVE_ACT_PROJECT_DELETE:
-            unlink_copy(a);
-            break;
-        case RFM_MOVE_ACT_PROJECT_CUT:
-        case RFM_MOVE_ACT_PROJECT_COPY:
-            if (access(p, F_OK) != 0)
-                return;   /* (no project there: the buffer stays as it was, as the store's) */
-            copy_pair(a, b);
-            if (j->act == RFM_MOVE_ACT_PROJECT_CUT)
-                unlink_copy(a);
-            break;
-        case RFM_MOVE_ACT_PROJECT_PASTE:
-            if (!g_store.clip_len)
-                return;   /* (an empty buffer: the store pastes nothing either) */
-            copy_pair(b, a);
-            break;
-        case RFM_MOVE_ACT_PROJECT_SAVE: {
-            char ids[PM_SLOTS][RFM_MOVE_FW_ID_MAX];
-            if (pm_blob_ids(j->data, j->len, ids) && !ids[s][0])
-                unlink_copy(a);
-            break;
+        st_path(c, sizeof c, "move/projects/.clip.new.fw%d.bin", s + 1);
+        ok = paste ? keep_copy(b, a) >= 0 : keep_copy(a, c) >= 0;
+    }
+    if (ok && copy) {
+        uint8_t *was = NULL;                             /* (the blob into the buffer: it must be this one's) */
+        const uint32_t len = g_store.clip_len;
+        if (len && (was = malloc(len)))
+            memcpy(was, g_store.clip, len);
+        g_store.clip_len = 0;
+        rfm1cs_store_request(&g_store, RFM_MOVE_ACT_PROJECT_COPY, j->index, 0, NULL, 0);
+        if (!g_store.clip_len) {                         /* (not read: the buffer as it was) */
+            if (was)
+                memcpy(g_store.clip, was, len), g_store.clip_len = len;
+            ok = 0;
         }
-        default:
-            return;
+        free(was);
+        for (s = 0; s < PM_SLOTS && ok; s++) {
+            pm_clip_path(b, sizeof b, g_root, s);
+            st_path(c, sizeof c, "move/projects/.clip.new.fw%d.bin", s + 1);
+            if (keep_rename(c, b) != 0) {
+                fprintf(stderr, "storage: the project buffer could not be made: it is empty\n");
+                g_store.clip_len = 0;                    /* (never one project with another's sounds) */
+                ok = 0;
+            }
         }
+    }
+    if (ok)
+        kit_files(act, j->index, 0);   /* (round C: the kit's own sounds' folder too) */
+    for (s = 0; s < PM_SLOTS && ok && (cut_ || del); s++) {
+        pm_copy_path(a, sizeof a, g_root, j->index, s);
+        ok = keep_drop(a) == 0;
+    }
+    if (ok && !copy)
+        ok = proj_store(act, j->index, j->value, j->data, j->len) || !(tx || act == RFM_MOVE_ACT_PROJECT_SAVE);
+    else if (ok && cut_)                                 /* (the buffer has it) */
+        ok = proj_store(RFM_MOVE_ACT_PROJECT_DELETE, j->index, 0, NULL, 0);
+    if (tx)
+        keep_end(g_root, j->index, ok);
+    if (!ok)
+        fprintf(stderr, "storage: project %d: not %s: it and its sounds are as they were\n", j->index + 1,
+                cut_ ? "cut" : copy ? "copied" : paste ? "pasted" : del ? "deleted" : "written");
+    for (s = 0; s < PM_SLOTS && copy; s++) {
+        st_path(c, sizeof c, "move/projects/.clip.new.fw%d.bin", s + 1);
+        if (access(c, F_OK) == 0)
+            keep_drop(c);
+    }
+    if (act == RFM_MOVE_ACT_PROJECT_SAVE && ok) {        /* (the new project file is there: what it has no more) */
+        char ids[PM_SLOTS][RFM_MOVE_FW_ID_MAX];
+        for (s = 0; s < PM_SLOTS; s++)
+            if (pm_blob_ids(j->data, j->len, ids) && !ids[s][0]) {
+                pm_copy_path(a, sizeof a, g_root, j->index, s);
+                keep_drop(a);
+            }
     }
 }
 
@@ -935,9 +916,33 @@ static uint8_t *proj_blob(int slot, uint32_t *n)
     *n = (uint32_t)len;
     return b;
 }
+static int state_in(const st_job_t *j, const char *p)    /* (a firmware's: state_import) 1 in place */
+{
+    static const char *const NAME[2] = { "s.mem", "s.json" };
+    char to[ST_PATH + 8];
+    const int over = access(p, F_OK) == 0;
+    int k;
+    if (keep_check(p) != 0 || (over && move_in(j->path, "s.bin", p) != 1))
+        return 0;
+    for (k = 0; k < 2; k++) {
+        if (k)
+            pm_json_path(to, sizeof to, p);
+        else
+            ms_path(to, sizeof to, p);
+        if (move_in(j->path, NAME[k], to) != 1)
+            unlink(to);                                  /* (none: the old one's must not stay) */
+    }
+    if (!over && move_in(j->path, "s.bin", p) != 1) {
+        unlink(to);
+        ms_path(to, sizeof to, p);
+        unlink(to);
+        return 0;
+    }
+    return 1;
+}
 static void state_import(st_job_t *j)
 {
-    char p[ST_PATH], dir[ST_PATH], to[ST_PATH + 8], from[ST_PATH + 16];
+    char p[ST_PATH], dir[ST_PATH], from[ST_PATH + 16];
     size_t n = 0;
     uint8_t *img;
     snprintf(from, sizeof from, "%s/s.bin", j->path);
@@ -962,13 +967,10 @@ static void state_import(st_job_t *j)
         st_path(dir, sizeof dir, "states/%s", j->id);
         st_mkdirs(dir);
         st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
-        unlink_copy(p);   /* (the state there gone first: a stop half way leaves none, never a mix of two) */
-        ms_path(to, sizeof to, p);
-        move_in(j->path, "s.mem", to);
-        pm_json_path(to, sizeof to, p);
-        move_in(j->path, "s.json", to);
-        if (move_in(j->path, "s.bin", p) != 1) {   /* (the image last: the state is there from now on) */
-            unlink_copy(p);
+        /* its three files as the state's: one that replaces a state puts its image in first, whole, so the old one is
+         * there until the new one is (an old .mem never goes with a new image: its hash; the .json is this folder's
+         * firmware's either way); the first one there puts it last: from then on the state is there */
+        if (!state_in(j, p)) {
             snprintf(j->err, sizeof j->err, "cannot write state %d", j->index + 1);
         } else {
             j->ok = 1;
@@ -991,9 +993,14 @@ static void project_dup(st_job_t *j)
     char a[ST_PATH], b[ST_PATH];
     uint32_t n = 0;
     uint8_t *blob = proj_blob(j->index, &n);
-    int s;
+    int s, ok = 1;
     if (!blob || rfm_move_project_check(blob, n) != 0) {
         snprintf(j->err, sizeof j->err, "project %d could not be read", j->index + 1);
+        free(blob);
+        return;
+    }
+    if (keep_begin(g_root, j->value) != 0) {
+        snprintf(j->err, sizeof j->err, "project %d could not be written", j->value + 1);
         free(blob);
         return;
     }
@@ -1001,13 +1008,16 @@ static void project_dup(st_job_t *j)
     st_fx_state_path(b, sizeof b, j->value);
     if (copy_file(a, b) != 0)
         unlink(b);
-    kit_files(-1, j->index, j->value);   /* (round C: its kit's own sounds with it) */
-    for (s = 0; s < PM_SLOTS; s++) {   /* (its firmwares' copies with it: a copy restores the same sound) */
+    for (s = 0; s < PM_SLOTS && ok; s++) {   /* (its firmwares' copies with it: a copy restores the same sound) */
         pm_copy_path(a, sizeof a, g_root, j->index, s);
         pm_copy_path(b, sizeof b, g_root, j->value, s);
-        copy_pair(a, b);
+        ok = keep_copy(a, b) >= 0;
     }
-    if (rfm1cs_store_request(&g_store, RFM_MOVE_ACT_PROJECT_SAVE, j->value, 0, blob, n) < 0)
+    if (ok)
+        kit_files(-1, j->index, j->value);   /* (round C: its kit's own sounds with it) */
+    ok = ok && proj_store(RFM_MOVE_ACT_PROJECT_SAVE, j->value, 0, blob, n);
+    keep_end(g_root, j->value, ok);
+    if (!ok)
         snprintf(j->err, sizeof j->err, "project %d could not be written", j->value + 1);
     free(blob);
 }
@@ -1018,7 +1028,7 @@ static void project_import(st_job_t *j)
     uint8_t *raw;
     rfm1cs_file_entry_t e[RFM1CS_SLOTS];
     rfm1cs_file_error_t fe;
-    int kind = 0, s, k;
+    int kind = 0, s, k, ok = 1;
     snprintf(f, sizeof f, "%s/p.rfmmove", j->path);
     raw = st_read(f, &n);
     memset(&fe, 0, sizeof fe);
@@ -1030,51 +1040,107 @@ static void project_import(st_job_t *j)
         free(raw);
         return;
     }
+    /* (the project there stays until its new file takes its place, and comes back if that cannot be written) */
+    if (keep_begin(g_root, j->index) != 0) {
+        snprintf(j->err, sizeof j->err, "project %d could not be written", j->index + 1);
+        free(raw);
+        return;
+    }
     proj_path(p, sizeof p, j->index);
-    if (access(p, F_OK) == 0)   /* (the project there gone first, its blob before its copies) */
-        rfm1cs_store_request(&g_store, RFM_MOVE_ACT_PROJECT_DELETE, j->index, 0, NULL, 0);
-    kit_files(-2, j->index, 0);   /* (round C: no kit sounds of its own: an imported kit's paths stay as they are) */
-    for (s = 0; s < PM_SLOTS; s++) {
+    if (access(p, F_OK) == 0)   /* (told as before: the one there goes) */
+        io_stored(NULL, j->index, NULL, 0, g_store.used & ~(1u << j->index));
+    for (s = 0; s < PM_SLOTS && ok; s++) {
         char nm[32];
         pm_copy_path(p, sizeof p, g_root, j->index, s);
-        unlink_copy(p);
+        if (keep_drop(p) != 0) {
+            ok = 0;
+            break;
+        }
         snprintf(nm, sizeof nm, "p.fw%d.mem", s + 1);
         ms_path(to, sizeof to, p);
-        move_in(j->path, nm, to);
+        ok = move_in(j->path, nm, to) >= 0;
         snprintf(nm, sizeof nm, "p.fw%d.json", s + 1);
         pm_json_path(to, sizeof to, p);
-        move_in(j->path, nm, to);
+        ok = move_in(j->path, nm, to) >= 0 && ok;
         snprintf(nm, sizeof nm, "p.fw%d.bin", s + 1);
-        if (move_in(j->path, nm, p) < 0)
-            unlink_copy(p);
+        ok = move_in(j->path, nm, p) >= 0 && ok;
     }
     st_fx_state_path(p, sizeof p, j->index);
     unlink(p);
     move_in(j->path, "p.fx.json", p);
-    if (rfm1cs_store_request(&g_store, RFM_MOVE_ACT_PROJECT_SAVE, j->index, 0, e[0].bytes, e[0].len) < 0)
+    ok = ok && proj_store(RFM_MOVE_ACT_PROJECT_SAVE, j->index, 0, e[0].bytes, e[0].len);
+    keep_end(g_root, j->index, ok);
+    if (ok)
+        kit_files(-2, j->index, 0);   /* (round C: no kit sounds of its own: an imported kit's paths stay as they are) */
+    else {
+        uint32_t len = 0;                                /* (the old one is there again: said so) */
+        uint8_t *old = proj_blob(j->index, &len);
+        if (old)
+            io_stored(NULL, j->index, old, len, g_store.used);
+        free(old);
         snprintf(j->err, sizeof j->err, "project %d could not be written", j->index + 1);
+    }
     free(raw);
 }
 
 /* (instruments) a firmware never gets an instrument's bytes, whatever the file is called or whoever wrote it: gone
- * (as if there were none), said in the log; the file is left */
-static void not_inst(st_job_t *j, size_t *n)
+ * (as if there were none), said in the log; the file (path, "" none) is kept before anything is written over it */
+static void not_inst(st_job_t *j, size_t *n, const char *path)
 {
     if (!j->data || !inst_img_is(j->data, *n))
         return;
-    fprintf(stderr, "storage: %s: an instrument's sound where a firmware's memory should be: not used\n", j->id);
+    fprintf(stderr, "storage: %s: an instrument's sound where a firmware's memory should be: not used, kept\n", j->id);
+    keep_mark(path);
     free(j->data);
     j->data = NULL, j->len = 0, *n = 0;
     ms_free(j->snap);
     j->snap = NULL;
 }
-/* the instrument of this job, with j->data (NULL: as it starts) restored: j->ptr, or NULL with err (1: the stored sound
- * is why, so it is never written over) */
+/* a project's copy that was there and not used (or not known to be taken): it, and the last memory (flash.bin), which
+ * the next saves write too, are kept before they are written over */
+static void mark_both(const st_job_t *j)
+{
+    char p[ST_PATH];
+    keep_mark(j->aux_path);
+    st_path(p, sizeof p, "states/%s/flash.bin", j->id);
+    keep_mark(p);
+}
+/* the instrument of this job, with j->data (NULL: as it starts) restored: j->ptr, or NULL with err. Returns inst_open's
+ * bad. memwhy: what is not as it should be though it plays */
 static int inst_make(st_job_t *j)
 {
     int bad = 0;
     j->ptr = inst_open(j->imod, j->data, j->data ? j->len : 0, j->cpu_mask, &bad, j->err, sizeof j->err);
+    if (bad == INST_UNSURE) {
+        snprintf(j->memwhy, sizeof j->memwhy, "it may not have taken its stored sound");
+        fprintf(stderr, "storage: %s: %s\n", j->id, j->memwhy);
+    }
     return bad;
+}
+/* .. with the sound of path (its last memory, flash.bin): one that cannot be used is marked, and it starts fresh: ok
+ * 1 its sound, 2 fresh beside one that was not used, 0 fresh, none there */
+static void inst_last(st_job_t *j, const char *path)
+{
+    size_t n = 0;
+    const int r = path[0] ? keep_read(path, &j->data, &n) : 0;
+    int bad = 0;
+    j->len = (uint32_t)n;
+    j->ok = r > 0;
+    if (r > 0)
+        bad = inst_make(j);
+    if (r < 0 || bad)
+        keep_mark(path);
+    if (r < 0 || bad == INST_BAD) {
+        char why[sizeof j->memwhy];
+        snprintf(why, sizeof why, "%.*s", (int)sizeof why - 1, r < 0 ? "its stored sound cannot be read" : j->err);
+        fprintf(stderr, "storage: %s: %s: kept, it starts fresh\n", j->id, why);
+        free(j->data);
+        j->data = NULL, j->len = 0, j->err[0] = 0;
+        inst_make(j);
+        memcpy(j->memwhy, why, sizeof why);
+        j->ok = 2;
+    } else if (!r)
+        inst_make(j);
 }
 /* 1 done here: an instrument's job, beside the firmware's below */
 static int run_inst(st_job_t *j)
@@ -1083,26 +1149,15 @@ static int run_inst(st_job_t *j)
     size_t n = 0;
     switch (j->kind) {
     case J_FW_OPEN:
-        j->data = j->aux_path[0] ? st_read(j->aux_path, &n) : NULL;
-        j->len = (uint32_t)n, j->ok = 0;
-        if (inst_make(j) && j->aux_path[0]) {            /* (loaded by hand: fresh, the sound it did not take kept aside) */
-            char q[ST_PATH];
-            fprintf(stderr, "storage: %s: %s: kept as flash-kept.bin, it starts fresh\n", j->id, j->err);
-            st_path(q, sizeof q, "states/%s/flash-kept.bin", j->id);
-            if (rename(j->aux_path, q) != 0) {           /* (it cannot be kept: not loaded, so not written over) */
-                fprintf(stderr, "storage: %s: %s\n", q, strerror(errno));
-                return 1;
-            }
-            free(j->data);
-            j->data = NULL, j->len = 0, j->err[0] = 0;
-            inst_make(j);
-            j->ok = 2;
-        }
+        inst_last(j, j->aux_path);
         return 1;
     case J_STATE_LOAD:
         if (j->act == STA_LOAD) {
             st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
-            j->data = st_read(p, &n);
+            if (keep_read(p, &j->data, &n) < 0) {
+                snprintf(j->err, sizeof j->err, "state %d for %s cannot be read", j->index + 1, j->id);
+                return 1;
+            }
             j->len = (uint32_t)n;
         }
         if (!j->data && j->act != STA_NEW)
@@ -1131,7 +1186,7 @@ static int run_inst(st_job_t *j)
         j->used = st_states_used(j->id);
         return 1;
     case J_STATE_IMPORT: {
-        char why[160], from[ST_PATH + 16], to[ST_PATH + 8], *t;
+        char why[160] = "", from[ST_PATH + 16], id[RFM_MOVE_FW_ID_MAX], *t, *txt = NULL, *js, *jm, mine[80];
         int kind;
         j->ok = 0;
         snprintf(from, sizeof from, "%s/s.bin", j->path);
@@ -1146,32 +1201,43 @@ static int run_inst(st_job_t *j)
             if (j->value)
                 inst_make(j);
             j->ok = !j->value || j->ptr != NULL;
-        } else {                                         /* (checked whole before the one there goes) */
-            st_path(p, sizeof p, "states/%s", j->id);
-            st_mkdirs(p);
+        } else {                                         /* (written as any other: the one there stays until it is) */
             st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
-            unlink_copy(p);
-            pm_json_path(to, sizeof to, p);
-            move_in(j->path, "s.json", to);
-            j->ok = move_in(j->path, "s.bin", p) == 1;
-            if (!j->ok) {
-                unlink_copy(p);
+            snprintf(from, sizeof from, "%s/s.json", j->path);
+            snprintf(mine, sizeof mine, "{\"id\":\"%s\"}\n", j->id);
+            if (pm_json_id(from, id, sizeof id) == 0 && !strcmp(id, j->id))
+                txt = (char *)st_read(from, &n);
+            /* (the file's own .json when it is this instrument's, its "hash" with it; else one that says whose it is) */
+            if (txt)
+                js = txt, txt = NULL, jm = NULL;
+            else
+                image_json(mine, j->data, j->len, NULL, 0, &js, &jm);
+            j->ok = image_write(p, j->data, j->len, NULL, 0, js, jm) == 0;
+            if (!j->ok)
                 snprintf(j->err, sizeof j->err, "cannot write state %d", j->index + 1);
-            }
+            free(js), free(jm);
         }
         free(t);
         j->used = st_states_used(j->id);
         return 1;
     }
     case J_PFW_OPEN: {
-        char jp[ST_PATH + 8], id[RFM_MOVE_FW_ID_MAX];
+        int r, bad;
         j->ok = 0, j->match = -1;
-        pm_json_path(jp, sizeof jp, j->aux_path);        /* the project's copy, when its json names this instrument */
-        if (pm_json_id(jp, id, sizeof id) == 0 && !strcmp(id, j->id) && (j->data = st_read(j->aux_path, &n))) {
-            j->len = (uint32_t)n;
-            j->ok = 2;                                   /* (not read, or not taken: the slot fails, the file stays) */
+        /* the project's copy, whatever its .json says: its own header says whose it is */
+        if ((r = keep_read(j->aux_path, &j->data, &n)) == 0) {
+            inst_last(j, j->path2);                      /* (none: flash.bin when asked for, else fresh) */
+            return 1;
         }
-        inst_make(j);
+        j->ok = 2, j->len = (uint32_t)n;
+        if (r < 0) {
+            snprintf(j->err, sizeof j->err, "the project's sound cannot be read");
+            mark_both(j);
+            return 1;                                    /* (the slot is empty, its id and the file stay) */
+        }
+        bad = inst_make(j);
+        if (bad || !j->ptr)
+            mark_both(j);
         return 1;
     }
     case J_INST_CLOSE: {
@@ -1184,8 +1250,8 @@ static int run_inst(st_job_t *j)
         if (len > 0) {                                   /* (none, or too long: what is stored stays) */
             image_json(j->text, img, (uint32_t)len, NULL, 0, &js, &jm);
             for (k = 0; k < 3; k++)
-                if (to[k][0] && image_write(to[k], img, (uint32_t)len, NULL, 0, js, jm) != 0)
-                    fprintf(stderr, "storage: cannot write %s: %s\n", to[k], strerror(errno));
+                if (to[k][0])
+                    image_write(to[k], img, (uint32_t)len, NULL, 0, js, jm);
             free(js), free(jm);
         }
         free(img);
@@ -1219,8 +1285,8 @@ static void run_job(st_job_t *j)
         for (k = 0; k < 3; k++) {
             if (!to[k][0])
                 continue;
-            if (j->act >> k & 1)   /* (the image and its working memory: a state, a project's copy) */
-                image_write(to[k], j->data, j->len, enc, en, js, jm);
+            if (keep_is_image(to[k]))   /* (bit k: its working memory too: a state, a project's copy) */
+                keep_write(to[k], j->data, j->len, j->act >> k & 1, enc, en, js, jm);
             else if (st_write(to[k], j->data, j->len) != 0)
                 fprintf(stderr, "storage: cannot write %s: %s\n", to[k], strerror(errno));
             else if (js) {   /* (a .json beside it, with the image's hash) */
@@ -1243,8 +1309,11 @@ static void run_job(st_job_t *j)
                 snprintf(j->err, sizeof j->err, "%s: %s", j->id, fw_inst_why());
             fw_obj_close(obj);
         }
-        j->data = j->aux_path[0] ? st_read(j->aux_path, &n) : NULL;
-        not_inst(j, &n);
+        if (j->aux_path[0] && keep_read(j->aux_path, &j->data, &n) < 0) {
+            fprintf(stderr, "storage: %s cannot be read: kept, it starts fresh\n", j->aux_path);
+            keep_mark(j->aux_path);
+        }
+        not_inst(j, &n, j->aux_path);
         j->len = (uint32_t)n;
         break;
     }
@@ -1298,11 +1367,13 @@ static void run_job(st_job_t *j)
         if (j->act == STA_LOAD) {
             st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
             j->data = st_read(p, &n);
-            not_inst(j, &n);
+            not_inst(j, &n, p);
             j->len = (uint32_t)n;
             if (j->data && j->obj)   /* (its working memory, for this very module and image) */
                 j->snap = mem_read(p, ((fw_obj_t *)j->obj)->vt->sha256, j->data, j->len, j->memwhy, sizeof j->memwhy);
         }
+        n = j->len;
+        not_inst(j, &n, "");                             /* (an undo's, given) */
         if (!j->data && j->act != STA_NEW)
             snprintf(j->err, sizeof j->err, "no state %d for %s", j->index + 1, j->id);
         else if (j->obj && !(j->ptr = fw_instantiate(j->obj)))
@@ -1317,6 +1388,7 @@ static void run_job(st_job_t *j)
         char p[ST_PATH];
         size_t n = 0;
         uint8_t *b;
+        int r;
         if (j->kind == J_STATE_COPY && j->data) {   /* (rfm1cs 0.14.0, index 0) the memory now, synced, with its working
                                                     * memory: the engine's image and snapshot */
             free(g_sbuf);
@@ -1330,7 +1402,13 @@ static void run_job(st_job_t *j)
             break;
         }
         st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
-        if (!(j->kind == J_STATE_DELETE && j->value) && (b = st_read(p, &n))) {   /* (the page's: not into it) */
+        b = NULL, r = 0;
+        if (!(j->kind == J_STATE_DELETE && j->value)) {   /* (the page's: not into it) */
+            r = keep_read(p, &b, &n);
+            if (r < 0)
+                snprintf(j->err, sizeof j->err, "state %d cannot be read", j->index + 1);
+        }
+        if (r > 0) {
             char mp[ST_PATH + 8];
             free(g_sbuf);
             free(g_sbuf_mem);
@@ -1343,7 +1421,8 @@ static void run_job(st_job_t *j)
             j->used = st_states_used(j->id);
             break;
         }
-        unlink_copy(p);
+        if (r >= 0 && keep_drop(p) != 0)                 /* (not read: not in the buffer, so it stays) */
+            snprintf(j->err, sizeof j->err, "state %d cannot be deleted", j->index + 1);
         j->used = st_states_used(j->id);
         break;
     }
@@ -1385,6 +1464,7 @@ static void run_job(st_job_t *j)
     case J_PFW_OPEN: {
         size_t n = 0;
         char jp[ST_PATH + 8], id[RFM_MOVE_FW_ID_MAX], sha[65] = "";
+        int r;
         if (j->obj) {   /* (the same firmware: a new instance of its object) */
             snprintf(sha, sizeof sha, "%s", ((fw_obj_t *)j->obj)->vt->sha256);
             if (!(j->ptr = fw_instantiate(j->obj)))
@@ -1403,14 +1483,23 @@ static void run_job(st_job_t *j)
         j->ok = 0, j->match = -1;
         if (j->ptr) {
             pm_json_path(jp, sizeof jp, j->aux_path);   /* the project's copy, when its json names this firmware */
-            if (pm_json_id(jp, id, sizeof id) == 0 && !strcmp(id, j->id) && (j->data = st_read(j->aux_path, &n))) {
+            r = keep_read(j->aux_path, &j->data, &n);
+            if (r > 0 && pm_json_id(jp, id, sizeof id) == 0 && !strcmp(id, j->id) && !inst_img_is(j->data, n)) {
                 j->ok = 2;
                 j->snap = mem_read(j->aux_path, sha, j->data, (uint32_t)n, j->memwhy, sizeof j->memwhy);
-            } else if (j->path2[0] && (j->data = st_read(j->path2, &n)))   /* (else its last memory anywhere) */
-                j->ok = 1;
-            not_inst(j, &n);
-            if (!j->data)
-                j->ok = 0;
+            } else {
+                if (r) {                                 /* (one is there, another's or not readable) */
+                    fprintf(stderr, "storage: %s: the project's copy is not its memory: not used, kept\n", j->id);
+                    mark_both(j);
+                }
+                free(j->data);
+                j->data = NULL, n = 0;
+                if (j->path2[0] && (j->data = st_read(j->path2, &n)))   /* (else its last memory anywhere) */
+                    j->ok = 1;
+                not_inst(j, &n, j->path2);
+                if (!j->data)
+                    j->ok = 0;
+            }
             j->len = (uint32_t)n;   /* (rfm1cs 0.14.0: no state is active, none is matched) */
         }
         break;
@@ -1447,8 +1536,7 @@ static void run_job(st_job_t *j)
         project_import(j);
         break;
     case J_PROJECT:
-        proj_files(j);   /* (the firmwares' copies travel with the project: before the store's own work) */
-        rfm1cs_store_request(&g_store, j->act, j->index, j->value, j->data, j->len);
+        proj_job(j);   /* (the firmwares' copies travel with the project, all of it or none) */
         st_job_free(j);
         return;
     case J_NET_INDEX: {
