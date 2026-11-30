@@ -261,7 +261,7 @@ late_run() {   # late_run BOOT_MS ENV..: Felucca plays in slot 1 while slot 2 lo
     cmd "note 84 110" "note 88 110" "note 91 110"; sleep 0.5
     for id in choralroot amb choralroot; do
         n=$(field boot1); post "{\"slot\":1,\"id\":\"$id\"}" >/dev/null
-        wait_for 10 '[ "$(field boot1)" != "$n" ] && [ "$(field id1)" = $id ]' || echo "  info  $id did not load"
+        wait_for 10 '[ "$(field boot1)" != "$n" ] && [ "$(field id1)" = $id ]' || bad "$id did not load (the late blocks would prove less)"
         sleep 0.4
     done
     cmd "note 84 0" "note 88 0" "note 91 0"; sleep 1.2
@@ -269,6 +269,8 @@ late_run() {   # late_run BOOT_MS ENV..: Felucca plays in slot 1 while slot 2 lo
     stop
 }
 if phase C; then
+LOG=$T/host-c.log; ROOT=$T/root; url "http://127.0.0.1:1"   # (phase A's folder: it has AMB-1; the last phase's does not,
+                                                # so only one of the three loaded)
 late_run 40 RFM14_NO_PREROLL=1 RFM14_NO_BOOT_THREAD=1; control=$LATE
 late_run 40 RFM14_NO_PREROLL=0 RFM14_NO_BOOT_THREAD=1
 [ "$LATE" = 0 ] && [ "$control" -gt 0 ] \
