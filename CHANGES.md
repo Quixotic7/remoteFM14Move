@@ -19,6 +19,8 @@ knob lets held notes go. The Mixer, routing, sampler, looper, States and project
 - Found by the page's tests with a module whose name and version are markup: its version was put unescaped into
   `/api/status` and its saved sounds' `.json` (a `"` in it made them invalid). The page's colour for an instrument is
   now the one its pad has on the Move.
+- Opening the page never loads anything. It read which firmware the Move plays, and asked for that one once connected:
+  with the slot changed on the Move in between, it loaded the old one over the new (a firmware or an instrument).
 - help.json: an Instruments page. tests/inst_e2e.sh, tests/page_e2e.mjs (`--only=inst`).
 
 **The Mixer's meters no longer jump as the volume knob goes down (2026-11-29, found by looper_e2e).** The knob's gain was

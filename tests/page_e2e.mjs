@@ -1050,6 +1050,24 @@ async function instChecks() {
   v = await look(1);
   ok(/^Sine Test/.test(v.note || "") && !v.panel && v.chip === "Sine Test 1.2.3" && (await slotId(1)) === "sw-testsine", `.. no panel, nothing loaded over it ("${v.title}")`);
 
+  // ---- the Move changes the slot as the page opens: what the page read first says Felucca, an instrument plays by the
+  // time it connects. Opening the page loads nothing: it shows what the Move has
+  const old = await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const f = window.fetch; window.__loads = 0; window.__old = 0;
+    window.fetch = async (u, o) => { if (String(u).endsWith("api/load")) __loads++;
+      const r = await f(u, o); if (!String(u).endsWith("api/info") || __old) return r;
+      __old++; const j = await r.json(); Object.assign(j.slots[j.active], { id: "felucca", name: "Felucca", inst: 0 });
+      return new Response(JSON.stringify(j), { headers: { "Content-Type": "application/json" } }); }; })()` });
+  await cdp("Page.reload", { ignoreCache: false });
+  await until(`window.FM1MoveUi && FM1MoveUi.inst && FM1MoveUi.inst.now && document.querySelector('.mv-chip.on[data-slot="1"] .mv-nm')`, 20000, "the page on old news");
+  await sleep(3000);
+  v = await look(1);
+  const race = await js(`({ old: window.__old, loads: window.__loads, status: document.getElementById("status").textContent })`);
+  ok(race.old === 1 && race.loads === 0 && (await slotId(1)) === "sw-testsine" && /^Sine Test/.test(v.note || "") && !race.status,
+    `opened on old news (Felucca, ${race.old}): nothing loaded over the instrument (${race.loads} loads, slot 2 ${await slotId(1)}), the page shows it ("${v.note}", status "${race.status}")`);
+  await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: old.result.identifier });
+  await cdp("Page.reload", { ignoreCache: false });
+  await until(`window.FM1MoveUi && FM1MoveUi.inst && FM1MoveUi.inst.now && document.querySelector('.mv-chip.on[data-slot="1"] .mv-nm')`, 20000, "the page again");
+
   // ---- a firmware in its place, from the page's own menu
   await wires();
   await click('.mv-chip[data-slot="1"] .mv-chev');

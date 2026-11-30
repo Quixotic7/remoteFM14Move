@@ -426,3 +426,29 @@ instance). `--inst-budget`.
   (Moog's state has 4 decimals, its values 3). A whole number, or a value that goes elsewhere, is still refused.
 - **No locks either:** "mpe", "polymode", "playthrough", and a switch (an enum) whose key says "loop".
 - `proj_adopt`: an instrument's copy is written at its next turn, not at its next change. No test of its own.
+
+### The real instruments and stuck notes (2026-11-30, ec9211d's `inst.c` and `fx.c`)
+
+Offline, in the container, the 22 that load: each setting changed while a note is held, by a lock (released as the
+engine releases it) and by a knob, then the note's end; what is still heard 20 s later. Judged by the sound, with the
+same setting made before the note as the control. **3,898 cases, the note heard in 2,649, none stuck.**
+
+- Surge XT: 426 lock and 256 knob cases, all heard (71 of its 72 lockable settings: the test takes none with more than
+  255 values). Moog: 174 (170 heard) and 78 (all heard).
+- Long by themselves (as long with the setting made before the note): Essaim `mode` and `dly_feedback`, HUSH ONE
+  `release` and `hold` (not lockable), KrautDrums `filter_reso`, Plaits `decay`, Surge `env1_release`.
+- **Not shown by sound:** Forge, Granny, MrDrums, MrSample, Multisampler, Radio Garden, Sample Slicer, SF2 Player and
+  TinySID were never heard there, KrautDrums in 3 of 202 cases. For these the names (`inst_risky`) are the guard.
+- Weird Dreams has no lockable setting; its 100 knob cases were all heard.
+
+### Stage C (2026-11-30)
+
+The page, README, CHANGES and Help; the screens beside the approved sheet are the owner's design folder's `built/`.
+
+- The page has no picker for instruments and sends them nothing of the panel, the keys or an editor. A key held on the
+  page as the playing slot changes is let go by the host (`FWI_RELEASE` at `RFM_MOVE_ACT_FW_ACTIVE`), not by the page:
+  by then the page drops what it would send.
+- **Opening the page loads nothing** (`movehost.js` `load`, before the Move's first info). It used to ask for the
+  firmware it had read a moment before, over what the Move had changed to since: page_e2e opens it on old news (without
+  the fix: Felucca loaded over the instrument).
+- `slot_color` (engine.c) repeats the core's `color()` (fw.c, `ICOL`): the two must stay the same.

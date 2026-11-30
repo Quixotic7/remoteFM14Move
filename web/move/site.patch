@@ -241,7 +241,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
 +  const e = id && !inst ? findEntry(id) : null;
 +  if (!inst && !state.inst && (state.entry ? state.entry.id : null) === (e ? e.id : null)) return;
 +  if (inst) controls.releaseSrc(0xffff);
-+  state.inst = inst;
++  state.inst = inst; if (!e) setStatus("");   // (no firmware's info comes to clear "Loading")
 +  if (state.fwSkin && (!e || state.fwSkin.id !== skinIdOf(e))) { state.fwSkin = null; applyTheme(); }
 +  state.entry = e; state.wantEngine = state.engine = e ? "move" : null; state.info = null; state.labels = null;
 +  state.engineState = e ? "loading" : "idle";

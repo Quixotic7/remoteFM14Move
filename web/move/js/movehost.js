@@ -11,7 +11,8 @@
 //   const p = new MoveHostPlayer(catalog, events)
 //   await p.start()                          the WebSocket (no gesture needed: there is no audio here)
 //   await p.load(entry, "move")             that firmware into the Move's active slot (POST /api/load: the engine does
-//                                            what the Move's own FW_LOAD does); nothing when it is there already
+//                                            what the Move's own FW_LOAD does); nothing when it is there already,
+//                                            nor as the page opens (it follows the Move)
 //   p.panel(p)                               API.md section 2's panel; the changes go out as the host's ops (KEY, LEAN,
 //                                            BTN, ENC, MASTER; the first MASTER is not sent: the Move's volume knob's
 //                                            level stands until the page's MASTER moves, as the rfm1 engine does)
@@ -327,8 +328,10 @@ export class MoveHostPlayer {
   async load(entry, engine) {
     this.current = { entry, engine };
     if (engine !== "move") return;
+    const opening = !this.info;         // (the Move has not said yet what it runs: the page as it opens, nobody's pick)
     this.connect();
     await this.ready;
+    if (opening && this.cur !== entry.id) return;   // (it changed since the catalog was read: "moved" has shown it; nothing is loaded over it)
     if (this.cur === entry.id) {        // there already (the page's first look, or a pick of what runs)
       this.want = null;
       await this.infoP;
