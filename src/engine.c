@@ -1558,9 +1558,10 @@ static st_job_t *inst_job(int kind, int s, const char *id)   /* one that makes a
 }
 static char *inst_json(int s)   /* its .json: whose it is */
 {
-    char *t = malloc(512);
+    char *t = malloc(512), vr[60];   /* (the version is the module's own text) */
+    mj_escape(slot_ver(s), vr, sizeof vr);
     if (t)
-        snprintf(t, 512, "{\"id\":\"%s\",\"version\":\"%s\",\"saved\":%ld}\n", slot_id(s), slot_ver(s), (long)time(NULL));
+        snprintf(t, 512, "{\"id\":\"%s\",\"version\":\"%s\",\"saved\":%ld}\n", slot_id(s), vr, (long)time(NULL));
     return t;
 }
 static void inst_close_job(inst_t *x)   /* one that is not wanted: closed, nothing written */
@@ -3821,14 +3822,20 @@ static const uint8_t PAL[16][3] = {   /* rfm1cs's 16 pad colours (fw.c PAL) */
     { 255, 160, 100 }, { 160, 110, 60 }, { 150, 150, 160 }, { 255, 255, 255 },
 };
 static const uint8_t CATCOL[5] = { 6, 1, 9, 0, 5 };   /* (fw.c: a category's default colour) */
-static int slot_color(int s)   /* the library's pad colour of slot s's firmware, as the Move's pads show it */
+static const uint8_t ICOL[8] = { 0, 2, 4, 5, 7, 9, 10, 14 };   /* (fw.c color(): the instruments', in turn) */
+static int slot_color(int s)   /* the library's pad colour of what slot s holds, as the Move's pads show it */
 {
     const rfm_move_fw_state_t *f = &S->core.fw;
     const int fw = f->slot_fw[s];
-    int r;
+    int r, in = 0;
     for (r = 0; r < f->nrec; r++)
         if (!strcmp(f->rec[r].id, f->slot_id[s]) && f->rec[r].color)
             return f->rec[r].color - 1;
+    if (fw >= 0 && fw < f->n && f->list[fw].inst) {
+        for (r = 0; r < fw; r++)
+            in += f->list[r].inst != 0;
+        return ICOL[in & 7];
+    }
     return fw >= 0 && fw < f->n && f->list[fw].cat < 5 ? CATCOL[f->list[fw].cat] : 14;
 }
 static void mix_json(void)
@@ -4349,7 +4356,7 @@ static void store_watch(uint32_t now, int force)
     uint32_t h = 2166136261u;
     char *t;
     int n = 0, s, k, first = 1;
-    const size_t cap = 16384;
+    const size_t cap = 32768;
 #define MIX(v) (h = (h ^ (uint32_t)(v)) * 16777619u)
     if (!force && now - last < 100u && g_store_json)
         return;
@@ -4408,7 +4415,13 @@ static void store_watch(uint32_t now, int force)
             "\"color\":\"#%02x%02x%02x\"}", s ? "," : "", slot_id(s), nm, vr, m->fw.st_used[s] & ~1u,
             SL[s].pc_proj, SL[s].undo != NULL, c[0], c[1], c[2]);
     }
-    PUT("]}");
+    PUT("],\"instruments\":{");   /* (the installed instruments' names by id: a project's that no slot has now) */
+    for (k = 0; g_ilib && k < g_ilib->n; k++) {
+        char nm[160];
+        mj_escape(g_ilib->mod[k].name, nm, sizeof nm);
+        PUT("%s\"%s\":\"%s\"", k ? "," : "", g_ilib->mod[k].id, nm);
+    }
+    PUT("}}");
 #undef PUT
     pthread_mutex_lock(&g_vmu);
     free(g_store_json);
@@ -6842,12 +6855,14 @@ static void housekeeping(uint32_t now)
                           S->core.fw.fx && S->core.seq.projects);
             g_mix_ver++;   /* (the page's CPU figures, once a second) */
         }
-        for (s = 0; s < NSLOT; s++)   /* (flat, for scripts) */
+        for (s = 0; s < NSLOT; s++) {   /* (flat, for scripts) */
+            mj_escape(slot_ver(s), esc[0], sizeof esc[0]);
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, ",\"id%d\":\"%s\",\"ver%d\":\"%s\",\"boot%d\":%u,\"states%d\":%u,\"notes%d\":%u,"
                           "\"level%d\":%d,\"pan%d\":%d,\"sha%d\":\"%.12s\"", s,
-                          slot_id(s), s, slot_ver(s), s,
+                          slot_id(s), s, esc[0], s,
                           slot_has(s) ? SL[s].serial : 0, s, S->core.fw.st_used[s], s, SL[s].notes, s, SL[s].level, s, SL[s].pan,
                           s, SL[s].on && SL[s].fw.obj ? SL[s].fw.obj->vt->sha256 : "");   /* (sha: its .rfm1's) */
+        }
         /* (rfm1cs 0.13.0) a project's firmwares, the states: the project the slots' memories are (proj_open) and the
          * core's open one (proj_cur), its firmwares loading; per slot whose memory it is (pcproj), the active state as
          * the host autosaves it (stcur) and as the core shows it (cstcur), the open project's wanted firmware (want),

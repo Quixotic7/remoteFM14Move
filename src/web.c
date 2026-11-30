@@ -26,6 +26,7 @@
 #include "files.h"
 #include "fm1link.h"
 #include "fsvc.h"
+#include "inst.h"
 #include "minijson.h"
 #include "mr_ws.h"
 #include "memsnap.h"
@@ -1162,10 +1163,17 @@ static int store_slot_id(int s, char *id, size_t cap)   /* the firmware in slot 
     snprintf(id, cap, "%s", ids[s]);
     return 0;
 }
-/* a firmware's name (the installed ones'), else its id */
+/* a firmware's name (the installed ones'), an instrument's (engine_store_json's "instruments"), else its id */
 static void fw_name(const char *id, char *out, size_t cap)
 {
-    char *j = engine_firmwares();
+    char *j = inst_id(id) ? engine_store_json() : engine_firmwares();
+    if (inst_id(id)) {
+        const char *n = j ? mj_find(j, "instruments") : NULL;
+        if (!n || mj_string(n, id, out, cap) || !out[0])
+            snprintf(out, cap, "%s", id + 3);
+        free(j);
+        return;
+    }
     const char *it = j ? mj_find(j, "firmwares") : NULL, *e;
     char x[64];
     snprintf(out, cap, "%s", id);
@@ -1547,7 +1555,7 @@ static int store_put_start(client_t *c, const char *q, long want)
         return 1;
     }
     if (r->op == ENG_ST_IMPORT && store_slot_id(r->slot, r->id, sizeof r->id) != 0) {
-        fs_err(c, "409 Conflict", "that slot is empty: a state goes to the firmware it was saved from");
+        fs_err(c, "409 Conflict", "that slot is empty: a state goes to what it was saved from");
         return 1;
     }
     if (want <= 0) {
@@ -1670,12 +1678,12 @@ static const char *check_state(const char *dir, const eng_store_t *r, char *why,
     snprintf(bin, sizeof bin, "%s/%s.bin", dir, stem);
     snprintf(js, sizeof js, "%s/%s.json", dir, stem);
     if (pm_json_id(js, id, sizeof id) != 0)
-        return "not a state file: its .json names no firmware";
+        return "not a state file: its .json does not say what it is of";
     pm_json_str(js, "version", ver, sizeof ver);
     if (strcmp(id, r->id)) {
         fw_name(id, a, sizeof a);
         fw_name(r->id, b, sizeof b);
-        snprintf(why, cap, "this is a state of %s%s%s, and slot %d runs %s: a state loads only into its own firmware", a,
+        snprintf(why, cap, "this is a state of %s%s%s, and slot %d runs %s: a state loads only into what it was saved from", a,
                  ver[0] ? " " : "", ver, r->slot + 1, b);
         return why;
     }
@@ -1700,7 +1708,7 @@ static const char *check_project(const char *dir, char *why, size_t cap)
     int k;
     if (one_stem(dir, ".rfmmove", stem, sizeof stem) != 0)
         return one_stem(dir, ".bin", stem, sizeof stem) == 0 && !strncmp(stem, "state-", 6)
-                   ? "this is a state file: upload it under States, into a slot running its firmware"
+                   ? "this is a state file: upload it under States, into a slot with what it was saved from"
                    : "not a project file: it holds no .rfmmove project, or more than one";
     if (dir_names(dir, is_proj_name, stem, bad, sizeof bad) != 0) {
         snprintf(why, cap, "not a project file: it holds %s", bad);
@@ -1710,11 +1718,11 @@ static const char *check_project(const char *dir, char *why, size_t cap)
         snprintf(a, sizeof a, "%s/%s.fw%d.bin", dir, stem, k);
         snprintf(b, sizeof b, "%s/%s.fw%d.json", dir, stem, k);
         if (access(a, F_OK) == 0 && access(b, F_OK) != 0) {
-            snprintf(why, cap, "its firmware %d's copy has no .json naming the firmware", k);
+            snprintf(why, cap, "slot %d's sound has no .json that says what it is of", k);
             return why;
         }
         if (access(a, F_OK) == 0 && (w = hashes_ok(a, b))) {
-            snprintf(why, cap, "firmware %d: %s", k, w);
+            snprintf(why, cap, "slot %d: %s", k, w);
             return why;
         }
     }
