@@ -1074,6 +1074,13 @@ async function instChecks() {
   // ---- a module whose name, version and description are markup
   ok(await load(1, MARK.id), `a module named ${MARK.name} over it`);
   await shows(MARK.name);
+  // (its version has a quote: the status and a saved sound's .json must still be JSON, and say it as it is)
+  ok(await untilApi(async () => ((await status()) || {}).ver1 === MARK.version, 4000), "the status is JSON with its version in it");
+  await post("store", { op: "state-save", slot: 1, k: 4, id: MARK.id });
+  const mj = await (await fetch(`${API}fs/get?path=${encodeURIComponent(`states/${MARK.id}/state-04.json`)}`)).text();
+  let mv = null;
+  try { const o = JSON.parse(mj); mv = o.id === MARK.id ? o.version : null; } catch (_) { /* (not JSON) */ }
+  ok(mv === MARK.version, `its saved sound's .json too (${mj.trim().slice(0, 90)})`);
   await sleep(800);
   const where = { note: await text(".mv-inst-n"), chip: await text('.mv-chip[data-slot="1"] .mv-nm'), header: await text("#fw-name") };
   v = await look(1);
