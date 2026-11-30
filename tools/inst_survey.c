@@ -55,6 +55,15 @@ static int play(inst_t *x, int n, float *rec, int cap)
     }
     return p;
 }
+/* its text and every value as the module says them */
+static void values(inst_t *x, uint16_t v[FX_MAX_PARAMS])
+{
+    uint32_t ver;
+    int i;
+    for (i = 0; i < 180; i++)                              /* (they are read again, one a block) */
+        play(x, 1, NULL, 0);
+    memcpy(v, inst_vals(x, &ver), sizeof(uint16_t) * FX_MAX_PARAMS);
+}
 /* 48 bands, 40 Hz .. 12 kHz: the magnitudes (Goertzel, a window) over the recording */
 #define NB 48
 static void spectrum(const float *v, int n, double out[NB])
@@ -139,13 +148,21 @@ static void *two_main(void *a)
     two_t *t = a;
     const inst_mod_t *m = inst_mod(t->x);
     unsigned r = (unsigned)t->seed;
-    int i;
+    int i, n = 60, k = 0;
     for (i = 0; i < 700; i++) {                           /* 2 s */
-        int p, k;
+        int p;
+        /* (as a step is: its locks before its note, let go before the next one. Dexed's note is silent when a value is
+         * set after its note-on in the same block, so not that way round) */
+        if (m->fx.np && i % 50 == 0) {
+            inst_free(t->x, k, 0);
+            k = (int)(rand_r(&r) % (unsigned)m->fx.np);
+            if (i % 100 == 0 && m->imax[k])
+                inst_lock(t->x, k, (int)(rand_r(&r) % (unsigned)(m->imax[k] + 1)), 0);   /* (one it may not: nothing) */
+        }
         if (i % 50 == 0)
-            note(t->x, 40 + (int)(rand_r(&r) % 40), i % 100 ? 0 : 100);
-        if (m->fx.np && i % 25 == 0 && (k = (int)(rand_r(&r) % (unsigned)m->fx.np)) >= 0 && m->lock_ok[k] && m->imax[k])
-            inst_lock(t->x, k, (int)(rand_r(&r) % (unsigned)(m->imax[k] + 1)), 5), inst_free(t->x, k, 100);
+            note(t->x, n, i % 100 ? 0 : 100);
+        if (i % 100 == 50)
+            n = 40 + (int)(rand_r(&r) % 40);
         if (i % 100 == 60) {
             const uint8_t *b;
             inst_turn(t->x, &b);
@@ -293,6 +310,95 @@ static int one(const char *dir, const char *id)
             inst_close(y, NULL);
     }
     inst_close(x, NULL);
+    /* locks: each that may be, on, notes on other pads, then free; after all of them its text, its values and its
+     * sound must be what they are in one that was played the same notes and never locked (and that one again: the
+     * control of what is the module's own chance) */
+    {
+        static uint16_t v1[FX_MAX_PARAMS], v2[FX_MAX_PARAMS];
+        inst_t *w[3];
+        uint8_t *im[3] = { NULL, NULL, NULL };
+        char *tx[3] = { NULL, NULL, NULL };
+        long ln;
+        int c, kd, nl = 0, dv = 0, hush = 0, worst = 0;
+        for (c = 0; c < 3; c++) {
+            if (!(w[c] = again(m, NULL, 0, &bad)))
+                return 1;
+            settle(w[c]);
+            for (k = 0; k < m->fx.np; k++) {
+                if (!m->lock_ok[k] || k >= RFM_MOVE_INST_LOCKS || m->imax[k] > 254)
+                    continue;
+                for (i = 0; i < 2; i++) {                  /* (far ends, over blocks; and inside one block) */
+                    const int a = 36 + (k * 5 + i) % 12, b = 48 + (k * 7 + i) % 24;
+                    note(w[c], a, 100), play(w[c], 1, NULL, 0);
+                    if (c == 0)
+                        inst_lock(w[c], k, i ? m->imax[k] : 0, 5), nl++;
+                    if (c == 0 && i)
+                        inst_free(w[c], k, 100);
+                    note(w[c], a, 0), note(w[c], b, 100), play(w[c], 2, NULL, 0);
+                    note(w[c], b, 0), play(w[c], 1, NULL, 0);
+                    if (c == 0)
+                        inst_free(w[c], k, 0);
+                    play(w[c], 1, NULL, 0);
+                    if (c == 0 && inst_locked(w[c]))
+                        hush++;
+                    settle(w[c]);
+                }
+            }
+            inst_all_off(w[c]);
+            play(w[c], 3 * BLOCKS, NULL, 0);
+            tx[c] = text_of(w[c], &im[c], &ln, &kd);
+        }
+        values(w[0], v1), values(w[1], v2);
+        for (k = 0; k < m->fx.np; k++)
+            if (v1[k] != v2[k]) {
+                if (!dv++)
+                    worst = k;
+            }
+        chord_of(w[0], s1), chord_of(w[1], s2), chord_of(w[2], s3);
+        printf("LOCKS %d locked and freed (%d left locked); its text %s (two never locked: %s); %d values differ%s%s; its sound %.4f (two never locked: %.4f; levels %.0f, %.0f)\n",
+               nl, hush, !tx[0] || !tx[1] ? "none" : strcmp(tx[0], tx[1]) ? "DIFFERS" : "the same",
+               !tx[1] || !tx[2] ? "none" : strcmp(tx[1], tx[2]) ? "differ" : "the same", dv, dv ? ": " : "", dv ? m->fx.p[worst].key : "",
+               alike(s1, s2), alike(s2, s3), sqrt(s1[12]), sqrt(s2[12]));
+        if (tx[0] && tx[1] && strcmp(tx[0], tx[1])) {
+            size_t o = 0;
+            while (tx[0][o] && tx[0][o] == tx[1][o])
+                o++;
+            printf("LOCKS-DIFF from %zu: locked \"%.70s\" never \"%.70s\"\n", o, tx[0] + (o > 24 ? o - 24 : 0), tx[1] + (o > 24 ? o - 24 : 0));
+        }
+        for (c = 0; c < 3; c++)
+            inst_close(w[c], NULL), free(tx[c]), free(im[c]);
+    }
+    /* a lock while a note sounds (one step of the value, so what is heard after is not its level): a module may end its
+     * notes at any set, and a step's end is one */
+    if ((x = again(m, NULL, 0, &bad))) {
+        int cuts = 0, tried = 0;
+        settle(x);
+        printf("LOCK-CUTS-NOTES");
+        for (k = 0; k < m->fx.np; k++) {
+            uint32_t ver;
+            int v, before, after;
+            if (!m->lock_ok[k] || k >= RFM_MOVE_INST_LOCKS || m->imax[k] > 254)
+                continue;
+            for (i = 0; i < CHORD; i++)
+                note(x, NOTE[i], 100);
+            play(x, 10, NULL, 0);
+            before = play(x, 10, NULL, 0);
+            v = inst_vals(x, &ver)[k];
+            inst_lock(x, k, v < m->imax[k] ? v + 1 : v - 1, 0);
+            play(x, 2, NULL, 0);
+            after = play(x, 6, NULL, 0);
+            inst_free(x, k, 0);
+            inst_all_off(x);
+            play(x, 200, NULL, 0);
+            if (before > 100) {
+                tried++;
+                if (after * 20 < before)
+                    printf(" | %s (%d to %d)", m->fx.p[k].key, before, after), cuts++;
+            }
+        }
+        printf(" = %d of %d tried\n", cuts, tried);
+        inst_close(x, NULL);
+    }
     /* two at once, each on its thread */
     {
         pthread_t th[2];
