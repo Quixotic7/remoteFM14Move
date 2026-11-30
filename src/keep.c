@@ -495,11 +495,14 @@ static void tx_marks(char old[PATH_N], char none[PATH_N], char blob[PATH_N], con
 }
 static void tx_clear(const char *root, int proj)         /* the links (the marker gone first) */
 {
-    char u[PATH_N];
+    char u[PATH_N], l[PATH_N + 8];
     int k;
     for (k = 0; k < TX; k++) {
         tx_path(u, sizeof u, root, proj, k, 1);
         unlink(u);
+        tx_path(u, sizeof u, root, proj, k, 0);
+        snprintf(l, sizeof l, "%s.lnk", u);              /* (link_over's, a stop between its two steps) */
+        unlink(l);
     }
 }
 static void tx_finish(const char *root, int proj, int back)
