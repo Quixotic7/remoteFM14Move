@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+**Schwung instruments on Tracks 1-3 (the owner's, 2026-11-29; docs/design/INSTRUMENTS-SPEC.md; README "Schwung
+instruments on Tracks 1-3").** A slot can hold one of the Schwung instruments already installed on the Move in place of
+an FM-1 firmware. In the Track 1-3 browser, with nothing picked, the jog's click switches firmwares / instruments, and
+the list used last is remembered. It plays from the note layouts and the sequencer; its knobs are its own pages (at
+most 128 parameters on 16 pages; later ones, such as Surge XT's later LFOs, cannot be reached), with step locks on
+Tracks 1-12 for the parameters that are safe to lock (not presets, octave or hold, among others). A transpose or octave
+knob lets held notes go. The Mixer, routing, sampler, looper, States and projects work as for a firmware.
+- **Warning: an OLDER build that saves a project with instrument locks loses those locks** (and only them).
+- A module that crashes or hangs in its trial load is refused. One over 60 % of a core for 2 seconds is taken out ("Too
+  busy"), its sound kept (`--inst-budget`). **CPU use on a Move has not been measured.**
+- Not supported: an FM-1 panel or a takeover for it, `linein`, `fm1-spike`, picking one on the page.
+- The page: its name and version, a wave and its meter where the faceplate would be, and no small screen; nothing of
+  the panel, the keys or an editor goes to it. States and Projects name it, also when no slot holds it. They no longer
+  open on what was read before the Move changed. Words that said "firmware" for either kind say "slot".
+- Found by the page's tests with a module whose name and version are markup: its version was put unescaped into
+  `/api/status` and its saved sounds' `.json` (a `"` in it made them invalid). The page's colour for an instrument is
+  now the one its pad has on the Move.
+- help.json: an Instruments page. tests/inst_e2e.sh, tests/page_e2e.mjs (`--only=inst`).
+
 **The Mixer's meters no longer jump as the volume knob goes down (2026-11-29, found by looper_e2e).** The knob's gain was
 taken out of a peak when the meters were drawn, up to 40 ms after that peak: an older, louder peak over a newer, lower
 gain read up to 11 dB too high. It is taken out block by block now (`mt_peak`). looper_e2e follows the highest reading

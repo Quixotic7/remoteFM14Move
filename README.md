@@ -28,6 +28,9 @@ A [Schwung](https://github.com/charlesvestal/schwung) standalone tool, **RemoteF
   RemoteFM1: 3 MIDI FX in series on the sequencer's MIDI, 3 audio FX on send / return buses, set up from the Move's FX
   setup (Session in the projects view) or the page's Mix & FX view. See "Schwung FX" below.
 
+- **Schwung instruments**: a slot can hold an instrument installed in Schwung instead of a firmware. See "Schwung
+  instruments on Tracks 1-3".
+
 Leave it with **Shift + touch the volume knob + click the jog wheel**: Move's own software starts again.
 
 **Power**, as Move's own software has it: press the power button and the screen asks **Shut Down?**; click the jog
@@ -187,7 +190,10 @@ make test
   before; three loads into slot 2 while slot 1 plays, each start held
   40 ms: no late block (the same without the preroll: late blocks); ChoralRoot's per-key lines rate-limited; the log
   moved aside past its cap;
-- `tests/page_e2e.mjs` (on the Mac: the host in the image, headless Chromium): the page at `http://remotefm1.local:PORT/`
+- `tests/inst_test.sh`, `tests/inst_probe_test.sh`, `tests/inst_store_test.sh` and `tests/inst_e2e.sh` (Schwung
+  instruments with our own test modules): the module host, its trial load, the sounds on disk with every step stopped,
+  then the whole host, by what is heard and what is stored; `tests/inst_tsan_mac.sh` on the Mac;
+- `tests/page_e2e.mjs` (on the Mac: the host in the image, headless Chromium; `--only=inst`: an instrument alone): the page at `http://remotefm1.local:PORT/`
   (not a secure context, as on a real Move): no 404, no exception or console error, nothing asked of the browser
   (AudioContext, Web MIDI, WebUSB, microphone), the panel and the live screen, a click on a drawn key sounds in the
   simulator, the picker loads ChoralRoot (and its skin shows), a load from outside the page is followed; the Editor
@@ -514,6 +520,38 @@ sequencer's tempo and transport) and NULL everything else, with a tail of NULLs 
   the library). Each module's own `get_param("state")` goes beside the project, `move/projects/move-project-NN.fx.json`,
   written with each project save and given back (`set_param("state")`) when that project's modules load.
 - Modules are listed at start: one installed while RemoteFM1 runs shows after a restart.
+
+## Schwung instruments on Tracks 1-3
+
+A slot can hold one of the Schwung instruments (`sound_generators`) already installed on the Move in place of an FM-1
+firmware (`src/inst.c`, `src/keep.c`; docs/design/INSTRUMENTS-SPEC.md). RemoteFM1 brings none of its own. **How much
+CPU they use on a Move has not been measured.**
+
+- **Loading one:** double tap Track 1-3. With nothing picked, the jog's click switches between the firmwares and the
+  instruments; the list used last is remembered, also after RemoteFM1 is closed. Pick one; the jog's click (or a
+  double tap on its pad) loads it. The same one may be in two slots. The page has no picker for them.
+- **Playing it:** a note layout, the sequencer, arp, latch, MIDI FX, routing, level, pan, sends, the Mixer, the sampler
+  and the looper work as for a firmware. It has no FM-1 layout, panel or takeover.
+- **Knobs:** its own pages follow TRIG (the jog turns them), then the CC banks. At most 128 parameters on 16 pages:
+  any after those cannot be reached (Surge XT's later LFOs, for example). A knob of transpose or octave lets held
+  notes go.
+- **Step locks:** hold a step and turn a knob: that value is on that step only, exact to the block (2.9 ms). Tracks
+  1-12 only: 13-16 use those numbers for the kit. Not every knob can be locked: not a preset, sample or file chooser,
+  not one that could leave a note on (transpose, octave, hold, voices, MPE ..), not a button, not a slow one, not one
+  with more than 255 values or past the 116th, and only one that the trial load saw come back exactly.
+- **Warning: an OLDER build of RemoteFM1 that saves a project with instrument locks loses those locks** (and only
+  them) when the project is next opened in this build.
+- **States and projects** keep its own sound as they keep a firmware's: save, load, reset, copy, Undo, and the page's
+  download and upload. A file is never given to another instrument or to a firmware. When the module is missing or
+  refused its slot stays empty, and the project keeps its id and its sound until it is back.
+- **A trial load comes first**, in a process of its own: a module that crashes or hangs there is refused, with its
+  reason in the log, and is not tried again until RemoteFM1 restarts. A crash later still takes the host down, as with
+  an FX.
+- **Too busy:** one that takes over 60 % of a core for 2 seconds running is taken out; its sound is kept.
+  `--inst-budget` sets the limit (permille of a core, default 600).
+- **Not supported:** `linein` (it is the line input) and `fm1-spike` (it needs its own firmware) are not listed.
+- A module's name, version and description are untrusted text: shortened, printable ASCII, escaped in the JSON, and
+  put in the page as text, never as markup.
 
 ## Projects that hold their firmwares; States (rfm1cs 0.13.0, 0.14.0)
 
@@ -1047,6 +1085,8 @@ whichever app was installed last (`.remotefm1-update-last`), RemoteFM1 or anothe
 | `tools/sign_index.py` | index.json -> index.json.sig (make catalog, make testcat; tools/bundle.py checks it) |
 | `tools/build_move_catalog.py`, `tools/catalog_fw.sh`, `tools/bundle.py`, `module/bundle.txt` | the Move catalog; the module's starter set |
 | `src/fx.c` | Schwung FX: the installed modules, their parameters, loading (with the crash probe), the calls |
+| `src/inst.c`, `src/keep.c` | Schwung instruments: the installed modules, the trial load, the calls, their sounds; stored sounds kept safe on disk |
+| `web/move/js/moveinst.js`, `tests/instmods/` | an instrument on the page; our own test instruments for tests/inst_e2e.sh (`testnap`) and tests/page_e2e.mjs (`testmark`: its name is markup) |
 | `src/fm1link.c`, `src/fm1sim.c` | an FM-1 on USB-A or over Wi-Fi (libremotefm1's session over Move Remote's USB-A hooks and a TCP socket); the simulator's fake FM-1 (tests) |
 | `src/fsvc.c` | a Fantasy CFW's file API (rfm1_host_1): the sandbox, the requests, the pump between calls; served on the storage module's file thread |
 | `web/move/js/movefs.js`, `movefiles.js` | the page's file browser (the header's Files) and the settings sheet's Files section |
@@ -1111,6 +1151,13 @@ site's own code. Underneath it is the host's API:
   as on remotefm1.com.
 
 When the Move switches firmware itself (its projects view, another track), the page follows (`moved`).
+
+**A Schwung instrument in the slot that plays** (js/moveinst.js; the info's and the mix's `"inst":1`): there is no FM-1
+to draw, so the faceplate and the screen view are hidden, and a wave in the slot's colour, its meter, name and version
+and "Play it on the Move" are in their place; its small screen is a wave too. Nothing of the panel, the computer's keys
+or an editor is sent to it (`MoveHostPlayer.inst`), and what was held as it came is let go. The Mixer, routing, States
+and projects are the same as for a firmware; `GET /api/store`'s `instruments` names the installed ones by id (a
+project's that no slot holds now). `tests/page_e2e.mjs --only=inst`; screenshots `build/test-out/page-inst*.png`.
 
 **Slots and Mix & FX** (web/move/js/moveslots.js, movemix.js, moveui.js, css/move.css; the design in docs and the
 shared design note): on a desktop the header's three slot chips replace the firmware picker (a live 48 x 48 mini
