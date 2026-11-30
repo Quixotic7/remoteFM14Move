@@ -1,10 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # The instruments' host (src/inst.c, with fx.c's planner), in the build image (it needs Linux, and build/fxmods' test
-# instruments: make): tests/inst_test.c built into build/inst-test/ and run: plain, then with AddressSanitizer +
+# instruments: make): tests/inst_test.c built into build/inst-test/ and run plain, then with AddressSanitizer +
 # UndefinedBehaviorSanitizer. ThreadSanitizer cannot start in the image (Docker refuses the personality() call it needs,
-# and the container is not relaxed for it): tests/inst_tsan_mac.sh runs it natively; "tsan" here tries it. The test instruments end the process when one is
-# entered by two threads at once (tests/fxmods/sound_generators/guard.h).
+# and the container is not relaxed for it): tests/inst_tsan_mac.sh runs it natively; "tsan" here only tries it. The test
+# instruments end the process when one is entered by two threads at once (tests/fxmods/sound_generators/guard.h).
+#   tests/inst_test.sh [plain|asan-ubsan|tsan]
 set -u
 cd "$(dirname "$0")/.."
 CS=third_party/rfm1cs-abletonmove
