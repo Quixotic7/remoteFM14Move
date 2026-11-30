@@ -80,6 +80,7 @@ void inst_lib_free(inst_lib_t *lib);
  * bring all its values back: the state's length (10 digits, a line break), the state, the lines of the parameters that
  * may be locked, set after it where they differ). A firmware's image never starts so */
 enum { INST_K_STATE = 1, INST_K_PARAMS = 2, INST_K_BOTH = 3 };
+int inst_same_sound(const char *a, const char *b);      /* two states, the same but for rounded decimals */
 int inst_img_is(const uint8_t *b, size_t n);             /* 1: an instrument's (its first bytes), whatever else */
 uint64_t inst_img_hash(const uint8_t *b, size_t n);      /* never 0: the same image as the last one written? */
 /* the whole of it checked, for this id: its text (NUL-ended, malloc'd) and kind; NULL with why */

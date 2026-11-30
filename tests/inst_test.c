@@ -193,7 +193,7 @@ static void scan(const char *tmp)
     inst_mod_t *m;
     int i, sorted = 1;
     L = inst_scan(MODS);
-    CHECK(L->n == 13, "%d instruments listed", L->n);
+    CHECK(L->n == 14, "%d instruments listed", L->n);
     for (i = 1; i < L->n; i++)
         sorted &= strcasecmp(L->mod[i - 1].name, L->mod[i].name) <= 0;
     CHECK(sorted, "A-Z by name");
@@ -295,6 +295,23 @@ static void refusals(void)
         CHECK(par(m, "preset") >= 0 && m->imax[par(m, "preset")] == 299 && m->core.params[par(m, "preset")].imax == 299,
               "its preset list: 0..299");
         CHECK(!m->state_ok, "it has no state");
+        inst_close(x, NULL);
+    }
+    CHECK(inst_same_sound("{\"a\":0.2677,\"b\":1}", "{\"a\":0.2680,\"b\":1}") && inst_same_sound("-0.5000", "-0.500"),
+          "a state written out with more decimals than the value says is the same sound");
+    CHECK(!inst_same_sound("{\"a\":0.3780}", "{\"a\":0.0000}") && !inst_same_sound("{\"a\":0.268}", "{\"a\":0.270}") &&
+              !inst_same_sound("a1", "a2") && !inst_same_sound("1", "1.0000") && !inst_same_sound("12", "1") &&
+              !inst_same_sound("0.5", "0.5,") && !inst_same_sound("", "0") && !inst_same_sound("QUJ9", "QUJ8"),
+          "another value, another whole number, another length is another sound");
+    x = open_("sw-testold", NULL, 0, &bad, err);   /* (module.json's list is not its DSP's: Surge XT, Sample Slicer) */
+    m = mod("sw-testold");
+    CHECK(x && m->fx.np == 3 && par(m, "filter1_cutoff") >= 0 && par(m, "cutoff") < 0 && m->core.nparams == 3 &&
+              m->core.params == m->cpar, "a list its DSP does not know: its own instead, %d parameters %s", m->fx.np, err);
+    if (x) {
+        CHECK(m->fx.npg == 3 && !strcmp(m->fx.pg[0].name, "Old") && !strcmp(m->fx.pg[1].name, "tone") &&
+                  !strcmp(m->fx.pg[2].name, "amp"), "the levels behind its \"children\" have pages, the copy of the first "
+              "one none (%d pages)", m->fx.npg);
+        CHECK(par(m, "filter1_cutoff") >= 0 && m->lock_ok[par(m, "filter1_cutoff")], "what is on that one has its locks");
         inst_close(x, NULL);
     }
     x = open_("sw-testsine", NULL, 0, &bad, err);

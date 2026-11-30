@@ -93,7 +93,7 @@ cmp -s build/test-out/inst_list_fw.pbm build/test-out/inst_list_in.pbm && bad "t
         || ok "the jog's click with nothing selected: its name, then the other list"; }
 press 3; sleep 1.5; shot list_back
 cmp -s build/test-out/inst_list_fw.pbm build/test-out/inst_list_back.pbm && ok "again: the firmwares' list, as it was" || bad "the second click"
-press 3; sleep 1.5; hit 88; sleep 0.5; shot selected   # (14 of them A-Z: Sine Test is the last, row 2's sixth: 89; 88 Shift)
+press 3; sleep 1.5; hit 88; sleep 0.5; shot selected   # (15 of them A-Z: Sine Test is the 14th, row 2's sixth: 89; 88 Shift; Stale List after it)
 hit 89; sleep 0.5; shot selected2
 press 118; sleep 0.6                                    # Sample: a favourite
 press 3

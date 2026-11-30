@@ -413,3 +413,16 @@ instance). `--inst-budget`.
 
 **Tests only:** `/api/load` takes an instrument's id with `--test-api`; `/api/test/poke` sets its parameter;
 `RFM14_TEST_INST_MS` names a file with the ms a start waits (the simulator's build).
+
+**After the review of stage B (2026-11-30):**
+
+- **Whose list of parameters.** The probe asks for the value of everything module.json lists (file choosers aside). When
+  over half gives none (Surge XT 7 of 8, Sample Slicer 5 of 9: names their DSP no longer has, knobs that did nothing), or
+  nothing is listed, the module's own "ui_hierarchy" / "chain_params" is used, if more of it answers. `testold`.
+- **`"children"`** (an instrument's level: the editor behind its preset browser) is followed, before its other links;
+  that level has no page when all on it is on one already. Up to 32 links a level. Moog: 39 parameters (9 before), Surge
+  XT: 128 on 16 pages (the most there can be: its later levels have none). An FX's plan is as it was.
+- **A lock's way back, compared** (`inst_same_sound`): numbers with decimals in the module's state may be 0.0005 apart
+  (Moog's state has 4 decimals, its values 3). A whole number, or a value that goes elsewhere, is still refused.
+- **No locks either:** "mpe", "polymode", "playthrough", and a switch (an enum) whose key says "loop".
+- `proj_adopt`: an instrument's copy is written at its next turn, not at its next change. No test of its own.

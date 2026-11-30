@@ -2112,7 +2112,7 @@ static void proj_adopt(int p)
     g_proj_open = p;
     for (s = 0; s < NSLOT; s++)
         if (slot_has(s))
-            SL[s].pc_proj = p, SL[s].pc_stale = 1;
+            SL[s].pc_proj = p, SL[s].pc_stale = 1, SL[s].in_due = 1;   /* (an instrument's copy at its next turn) */
 }
 
 /* the tests' capture per slot (README "Threads": every slot replayed offline): the first instance each slot runs, its

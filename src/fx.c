@@ -371,6 +371,7 @@ typedef struct {
     fx_mod_t *m;
     const char *levels, *chain;
     char seen[32][48];
+    int child;                  /* the next level is a preset browser's "children" */
     int nseen, kind;
     char chose[32 * 5][48];     /* (FX_INST) every level's selector keys */
     int nchose;
@@ -428,9 +429,12 @@ static void add_pages(fx_mod_t *m, const char *name, const int *cell, int n)
 static void plan_level(plan_t *P, const char *lname, int depth)
 {
     const char *lv = mj_find(P->levels, lname), *it, *e, *params;
-    char name[32], key[48], sel[5][48], links[16][48];
-    int cell[FX_MAX_PAGES * RFM_MOVE_FX_KNOBS], n = 0, nk, nlinks = 0, i;
+    char name[32], key[48], sel[5][48], links[32][48];
+    int cell[FX_MAX_PAGES * RFM_MOVE_FX_KNOBS], n = 0, nk, nlinks = 0, i, fresh, child = 0;
+    const int had0 = P->m->np, again = P->child;
+    const int maxlinks = P->kind == FX_INST ? (int)(sizeof links / sizeof links[0]) : 16;
     static const char *const SEL[5] = { "list_param", "count_param", "name_param", "items_param", "select_param" };
+    P->child = 0;
     if (!lv || *lv != '{' || depth > 16 || P->nseen >= 32)
         return;
     for (i = 0; i < P->nseen; i++)
@@ -445,6 +449,9 @@ static void plan_level(plan_t *P, const char *lname, int depth)
     for (i = 0; P->kind == FX_INST && i < 5; i++)
         if (sel[i][0] && P->nchose < (int)(sizeof P->chose / sizeof P->chose[0]))
             cpy(P->chose[P->nchose++], sizeof P->chose[0], sel[i]);
+    /* (an instrument's preset browser: "children" is the level behind it, its editor, before any other) */
+    if (P->kind == FX_INST && !mj_string(lv, "children", key, sizeof key) && key[0])
+        cpy(links[nlinks++], sizeof links[0], key), child = 1;
     params = mj_find(lv, "params");
     if (params && *params != '[')
         params = NULL;
@@ -471,7 +478,7 @@ static void plan_level(plan_t *P, const char *lname, int depth)
         else if (*e == '{' && mj_string(e, "key", key, sizeof key) == 0 && key[0])
             ;
         else {
-            if (*e == '{' && !mj_string(e, "level", key, sizeof key) && key[0] && nlinks < 16)
+            if (*e == '{' && !mj_string(e, "level", key, sizeof key) && key[0] && nlinks < maxlinks)
                 cpy(links[nlinks++], sizeof links[0], key);
             continue;
         }
@@ -500,9 +507,15 @@ static void plan_level(plan_t *P, const char *lname, int depth)
     for (i = 0; P->kind == FX_INST && sel[0][0] && i < n; i++)
         if (cell[i] >= 0)
             P->m->p[cell[i]].beside = 1;
-    add_pages(P->m, name, cell, n);
-    for (i = 0; i < nlinks; i++)
+    /* (that level often starts with the browser's own knobs again: with nothing new on it, no page) */
+    for (i = 0, fresh = !again; i < n && !fresh; i++)
+        fresh = cell[i] >= had0;
+    if (fresh)
+        add_pages(P->m, name, cell, n);
+    for (i = 0; i < nlinks; i++) {
+        P->child = child && i == 0;
         plan_level(P, links[i], depth + 1);
+    }
 }
 /* the module's params and pages: from its module.json, or (an instrument's) from what the module itself says */
 static void plan_parts(fx_mod_t *m, const char *h, const char *chain, int kind);

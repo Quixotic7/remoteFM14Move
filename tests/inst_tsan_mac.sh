@@ -13,7 +13,7 @@ F=${1--fsanitize=thread}
 O=build/inst-tsan
 CS=third_party/rfm1cs-abletonmove
 mkdir -p $O
-for d in testsine testcrash testhang testhog testbare testpars testdyn testpoly testfool testend testpads testlossy testshift; do
+for d in testsine testcrash testhang testhog testbare testpars testdyn testpoly testfool testend testpads testlossy testshift testold; do
     mkdir -p "$O/mods/sound_generators/$d"
     cp "tests/fxmods/sound_generators/$d/module.json" "$O/mods/sound_generators/$d/"
     clang -O1 -g $F -shared -w -Ithird_party/schwung-api -o "$O/mods/sound_generators/$d/dsp.so" \

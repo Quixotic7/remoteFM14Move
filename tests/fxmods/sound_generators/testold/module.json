@@ -1,0 +1,15 @@
+{
+ "id": "testold",
+ "name": "Stale List Test",
+ "abbrev": "OL",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "capabilities": {
+  "component_type": "sound_generator",
+  "chain_params": [
+   { "key": "level", "name": "Level", "type": "int", "min": 0, "max": 100 },
+   { "key": "cutoff", "name": "Cutoff", "type": "int", "min": 0, "max": 100 },
+   { "key": "attack", "name": "Attack", "type": "int", "min": 0, "max": 100 }
+  ]
+ }
+}

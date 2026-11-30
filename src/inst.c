@@ -251,8 +251,11 @@ static int word_of(const char *t, const char *const *w, size_t nw)
 int inst_risky(const fx_param_t *p)
 {
     static const char *const W[] = { "hold", "latch", "voices", "polyphony", "poly", "mono", "legato", "rhythm",
-                                     "pattern", "midi", "pad" };
+                                     "pattern", "midi", "pad", "mpe", "polymode", "playthrough" };
+    static const char *const ON[] = { "loop" };   /* (a switch: a loop point, a loop's length has its locks) */
     const size_t n = sizeof W / sizeof W[0];
+    if (p->type == FXP_ENUM && word_of(p->key, ON, 1))
+        return 1;
     return shifts(p) || word_of(p->key, W, n) || word_of(p->name, W, n);
 }
 static int scan_one(inst_mod_t *m, const char *dir, const char *folder, char *why, size_t cap)
@@ -1508,6 +1511,47 @@ static void probe_note(inst_t *x, int n)                 /* played and let go (a
     call_midi(x, off, 3);
     x->api->render_block(x->p, blk, INST_BLOCK);
 }
+/* two texts of a sound, the same but for how far a number with decimals is written out (Moog's state has 4, its values
+ * 3: one set back as it says it is at most half of the last digit off, far less than a knob's step) */
+static const char *a_number(const char *t, int *dec)     /* [-]digits[.digits] at t: its end, NULL none */
+{
+    *dec = 0;
+    t += *t == '-';
+    if (!isdigit((unsigned char)*t))
+        return NULL;
+    while (isdigit((unsigned char)*t))
+        t++;
+    if (*t == '.' && isdigit((unsigned char)t[1]))
+        for (*dec = 1, t++; isdigit((unsigned char)*t);)
+            t++;
+    return t;
+}
+int inst_same_sound(const char *a, const char *b)
+{
+    while (*a && *b) {
+        int da, db;
+        const char *ea = a_number(a, &da), *eb = a_number(b, &db);
+        if (ea && eb && da && db) {
+            if (fabs(strtod(a, NULL) - strtod(b, NULL)) > 0.00051)
+                return 0;
+            a = ea, b = eb;
+        } else if (ea && eb) {                           /* (a whole one, all of it: never part of a longer one) */
+            if (ea - a != eb - b || memcmp(a, b, (size_t)(ea - a)))
+                return 0;
+            a = ea, b = eb;
+        } else if (*a++ != *b++)
+            return 0;
+    }
+    return *a == *b;
+}
+static int unanswered(inst_t *x, const fx_mod_t *f)      /* how many of its parameters it says no value for */
+{
+    char t[VTEXT];
+    int k, n = 0;
+    for (k = 0; k < f->np; k++)
+        n += !inst_chooser(&f->p[k]) && call_get(x, f->p[k].key, t, sizeof t) <= 0;   /* (a file's: none chosen yet) */
+    return n;
+}
 int inst_probe_main(const char *dir, const char *so)
 {
     static inst_mod_t m;
@@ -1568,7 +1612,11 @@ int inst_probe_main(const char *dir, const char *so)
         if (i == 32)
             call_midi(&a, off, 3), call_midi(&b, off, 3);
     }
-    if (!m.fx.np) {                                      /* module.json lists none: what the module says itself */
+    /* module.json lists none, or a list that is not its DSP's (Surge XT, Sample Slicer: no value for over half of it,
+     * and their knobs do nothing): what the module says itself, when it has more of it */
+    k = unanswered(&a, &m.fx);
+    if (2 * k > m.fx.np || !m.fx.np) {
+        fx_mod_t own = m.fx;
         say("stage pages\n");
         n = call_get(&a, "ui_hierarchy", hier, TEXT_MAX);
         if (n <= 0)
@@ -1576,16 +1624,21 @@ int inst_probe_main(const char *dir, const char *so)
         n = call_get(&a, "chain_params", chain, TEXT_MAX);
         if (n <= 0)
             chain[0] = 0;
-        fx_plan_free(&m.fx);
-        fx_plan_text(&m.fx, hier[0] ? hier : NULL, chain[0] ? chain : NULL, FX_INST);
-        clean_params(&m.fx);
-        for (i = 0; hier[i]; i++)
-            if (hier[i] == '\n' || hier[i] == '\r')
-                hier[i] = ' ';
-        for (i = 0; chain[i]; i++)
-            if (chain[i] == '\n' || chain[i] == '\r')
-                chain[i] = ' ';
-        say("hier %zu\n=%s\nchain %zu\n=%s\n", strlen(hier), hier, strlen(chain), chain);
+        own.p = NULL, own.np = own.npg = 0;
+        fx_plan_text(&own, hier[0] ? hier : NULL, chain[0] ? chain : NULL, FX_INST);
+        clean_params(&own);
+        if (own.np - unanswered(&a, &own) > m.fx.np - k || !m.fx.np) {
+            fx_plan_free(&m.fx);
+            m.fx = own;
+            for (i = 0; hier[i]; i++)
+                if (hier[i] == '\n' || hier[i] == '\r')
+                    hier[i] = ' ';
+            for (i = 0; chain[i]; i++)
+                if (chain[i] == '\n' || chain[i] == '\r')
+                    chain[i] = ' ';
+            say("hier %zu\n=%s\nchain %zu\n=%s\n", strlen(hier), hier, strlen(chain), chain);
+        } else
+            fx_plan_free(&own);
     }
     for (k = 0; k < m.fx.np; k++)
         if (m.fx.p[k].maxp[0] && call_get(&a, m.fx.p[k].maxp, t, sizeof t) > 0) {
@@ -1737,7 +1790,7 @@ int inst_probe_main(const char *dir, const char *so)
                         ok = wild[j] || !strcmp(t, all[j]);
                     }
                     if (stable && ok)
-                        ok = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && !strcmp(s0, s1);
+                        ok = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && inst_same_sound(s0, s1);
                 }
                 if (!pass && good[k] && !ok) {           /* (what it did is not the next one's) */
                     say("stage made again after %s\n", m.fx.p[k].key);
@@ -1919,9 +1972,10 @@ static int probe(inst_mod_t *m, char *err, size_t cap)
         free(out);
         return -1;
     }
-    /* what it says of itself (module.json listed nothing): planned as any other, before its parameters' lines */
+    /* what it says of itself (module.json lists nothing, or not what its DSP has: the child sends it only then):
+     * planned as any other, before its parameters' lines */
     hier = text_after(out, "\nhier ", len), chain = text_after(out, "\nchain ", len);
-    if (!m->fx.np && (hier || chain)) {
+    if (hier || chain) {
         fx_plan_free(&m->fx);
         fx_plan_text(&m->fx, hier, chain, FX_INST);
         clean_params(&m->fx);
