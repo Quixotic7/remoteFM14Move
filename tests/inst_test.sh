@@ -1,8 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 # The instruments' host (src/inst.c, with fx.c's planner), in the build image (it needs Linux, and build/fxmods' test
-# instruments: make): tests/inst_test.c built three ways into build/inst-test/ and run each: plain, with
-# AddressSanitizer + UndefinedBehaviorSanitizer, with ThreadSanitizer. The test instruments end the process when one is
+# instruments: make): tests/inst_test.c built into build/inst-test/ and run: plain, then with AddressSanitizer +
+# UndefinedBehaviorSanitizer. ThreadSanitizer cannot start in the image (Docker refuses the personality() call it needs,
+# and the container is not relaxed for it): tests/inst_tsan_mac.sh runs it natively; "tsan" here tries it. The test instruments end the process when one is
 # entered by two threads at once (tests/fxmods/sound_generators/guard.h).
 set -u
 cd "$(dirname "$0")/.."
@@ -22,7 +23,7 @@ run() {   # name, extra flags
         echo "FAIL  $1"; fail=1
     fi
 }
-for v in ${1:-plain asan-ubsan tsan}; do
+for v in ${1:-plain asan-ubsan}; do
     case $v in
         plain) run plain "" ;;
         asan-ubsan) run asan-ubsan "-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined" ;;
@@ -30,4 +31,4 @@ for v in ${1:-plain asan-ubsan tsan}; do
     esac
 done
 if [ $fail -ne 0 ]; then echo "inst_test: FAILED"; exit 1; fi
-echo "inst_test: ${1:-plain, ASan + UBSan, TSan}: ALL INSTRUMENT TESTS PASSED"
+echo "inst_test: ${1:-plain, ASan + UBSan}: ALL INSTRUMENT TESTS PASSED"

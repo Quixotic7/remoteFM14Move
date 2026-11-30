@@ -497,6 +497,9 @@ static void plan_level(plan_t *P, const char *lname, int depth)
                 cell[n++] = idx;
         }
     }
+    for (i = 0; P->kind == FX_INST && sel[0][0] && i < n; i++)
+        if (cell[i] >= 0)
+            P->m->p[cell[i]].beside = 1;
     add_pages(P->m, name, cell, n);
     for (i = 0; i < nlinks; i++)
         plan_level(P, links[i], depth + 1);

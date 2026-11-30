@@ -278,8 +278,9 @@ text) only when module.json gave none. A `max_param` (a SoundFont's preset count
 6. **Which parameters may be locked: be strict.** The probe's "set it elsewhere and back" passed for a preset. It may
    stay as a second check, but a parameter is first left out when it looks like a chooser: its key or name has preset,
    patch, program, bank, sample, file, soundfont, instrument, kit, model or rom as a word or part of one (case does not
-   matter); it is the module's `list_param` (or its page uses one); or its number of values comes from a `count_param` or
-   `max_param`. Anything doubtful has no locks. The module's own "engine" or "algorithm" list (Plaits' Engine) may be
+   matter); it is named as a `list_param` by the module or by any of its pages; it is the `count_param` or `max_param` of
+   one, if that can be set; or its number of values comes from a `count_param` or `max_param`. The other parameters on
+   a page with a `list_param` follow the normal rules: the whole page is **not** left out (the coordinator, 2026-11-29). Anything doubtful has no locks. The module's own "engine" or "algorithm" list (Plaits' Engine) may be
    locked if the probe passes it. Test with a module that fools the probe.
 7. **A lock is exact to the block** (2.9 ms), before its note: accepted.
 8. **Stuck notes: zero tolerance.** Failures 5 and 6 of the first builder's last run are treated as real until their

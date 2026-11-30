@@ -57,6 +57,7 @@ typedef struct inst_mod {
     uint8_t lock_ok[FX_MAX_PARAMS]; /* .. and not a chooser (inst_chooser): it may be locked */
     uint8_t slow[FX_MAX_PARAMS];    /* slow (atomic bytes: render threads set them, every thread reads them) */
     void *dl, *api;                 /* loaded once, kept (a module may have threads and exit hooks) */
+    void *host;                     /* what the module was given (inst.c host_t), its own mailbox in it */
     void *mu;                       /* (pthread_mutex_t) one render at a time */
 } inst_mod_t;
 
@@ -123,7 +124,10 @@ int inst_locked(const inst_t *x);                        /* parameters a lock ho
 typedef struct {
     uint32_t blocks, muted, kept;                        /* blocks; silent ones; .. in which the worker had it */
     uint32_t slow_sets, dropped, over;                   /* the worker's sets; notes dropped meanwhile; floods */
-    uint32_t worst_us, worst_set_us;
+    uint32_t worst_us, worst_set_us;                     /* the longest block; set (the worker's too) */
+    int worst_set_k;                                     /* .. whose */
+    uint32_t create_us, worst_turn_us;                   /* create_instance (with the module's init when it was the first);
+                                                          * the longest inst_turn that read its sound */
 } inst_stats_t;
 void inst_stats(const inst_t *x, inst_stats_t *st);
 

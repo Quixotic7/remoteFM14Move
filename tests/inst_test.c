@@ -17,6 +17,10 @@
 
 #include "inst.h"
 
+#ifndef MODS
+#define MODS "build/fxmods"
+#endif
+
 static int g_n, g_fail;
 #define CHECK(c, ...)                                                                                               \
     do {                                                                                                            \
@@ -188,7 +192,7 @@ static void scan(const char *tmp)
     inst_lib_t *t;
     inst_mod_t *m;
     int i, sorted = 1;
-    L = inst_scan("build/fxmods");
+    L = inst_scan(MODS);
     CHECK(L->n == 10, "%d instruments listed", L->n);
     for (i = 1; i < L->n; i++)
         sorted &= strcasecmp(L->mod[i - 1].name, L->mod[i].name) <= 0;
@@ -203,7 +207,7 @@ static void scan(const char *tmp)
     /* what is left out, each with a good one beside it */
     snprintf(d, sizeof d, "%s/mods/sound_generators", tmp);
     snprintf(c, sizeof c, "mkdir -p %s/linein %s/fm1-spike %s/nodsp %s/v1 %s/good %s/badid %s/dup && "
-             "for x in linein fm1-spike good badid dup; do cp build/fxmods/sound_generators/testbare/dsp.so %s/$x/dsp.so; done",
+             "for x in linein fm1-spike good badid dup; do cp " MODS "/sound_generators/testbare/dsp.so %s/$x/dsp.so; done",
              d, d, d, d, d, d, d, d);
     CHECK(system(c) == 0, "the folders made");
 #define MJ(x, t) (snprintf(c, sizeof c, "%s/%s/module.json", d, x), put(c, t))
@@ -782,11 +786,11 @@ static void ends(const char *tmp)                        /* testend under each n
     const int N = (int)(sizeof HOW / sizeof HOW[0]), ms = inst_probe_ms, sw = inst_sweep_ms, gr = inst_grace_ms;
     char c[1200], id[64], err[300], d[512];
     inst_lib_t *t;
-    int i, bad, opened = 0;
+    int i, bad;
     snprintf(d, sizeof d, "%s/ends/sound_generators", tmp);
     for (i = 0; i < N; i++) {
-        snprintf(c, sizeof c, "mkdir -p %s/%s && cp build/fxmods/sound_generators/testend/dsp.so %s/%s/ && "
-                 "sed 's/\"testend\"/\"%s\"/' build/fxmods/sound_generators/testend/module.json > %s/%s/module.json",
+        snprintf(c, sizeof c, "mkdir -p %s/%s && cp " MODS "/sound_generators/testend/dsp.so %s/%s/ && "
+                 "sed 's/\"testend\"/\"%s\"/' " MODS "/sound_generators/testend/module.json > %s/%s/module.json",
                  d, HOW[i], d, HOW[i], HOW[i], d, HOW[i]);
         if (system(c) != 0)
             printf("  FAIL  %s\n", c), exit(1);
@@ -805,7 +809,6 @@ static void ends(const char *tmp)                        /* testend under each n
             CHECK(!x && m->probed == -1 && err[0] && !m->dl, "%s: refused, never loaded here: %s", HOW[i], err);
         else
             CHECK(x && m->probed == 1, "the control: the same module, a good one, opens %s", err);
-        opened += x != NULL;
         if (x)
             inst_close(x, NULL);
     }
@@ -818,7 +821,7 @@ static int replaced(const char *self)                    /* (this program's own 
     int bad;
     ssize_t n;
     inst_t *x;
-    L = inst_scan("build/fxmods");
+    L = inst_scan(MODS);
     if (unlink(self) != 0)
         return 3;
     n = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -1115,7 +1118,7 @@ static int stress(unsigned seed, int blocks, int *kept_, int *entered, int *over
 {
     static rec_t q[4096], v[4096], hold[65536];
     static model_t M;
-    int no, i, k, nh = 0, wrong = 0, nk = 0, hold_over = 0;
+    int no, i, k, nh = 0, wrong = 0, nk = 0, hold_over = 0, hn = 0;   /* (hn: what is kept, as messages: an all off is 16) */
     unsigned r = seed;
     inst_t *x = poly(&no);
     inst_stats_t st, was;
@@ -1172,26 +1175,24 @@ static int stress(unsigned seed, int blocks, int *kept_, int *entered, int *over
             for (j = 0; j < n; j++) {
                 const int on_ = q[j].kind == 0 && (q[j].a & 0xF0) == 0x90 && q[j].c;
                 if (!on_ && nh < 60000)
-                    hold[nh++] = q[j];
+                    hold[nh++] = q[j], hn += q[j].kind == 4 ? 16 : 1;
             }
-            hold_over |= k > 1024;
-            if (nh > 200)                                /* (whether it fits is the host's to say: st.over) */
-                hold_over |= 2;
+            hold_over |= k > 1024 || hn > 256;           /* (inst.c's EVQ, HOLDQ: then every note is let go) */
         } else {
             const int more = (int)(st.over - was.over);
+            if (more != hold_over + (k > 1024)) {        /* (as often as it must, and never when it need not) */
+                printf("        seed %u, block %d: every note let go %d times, not %d\n", seed, i, more, hold_over + (k > 1024));
+                wrong = 1;
+            }
             for (j = 0; j < nh; j++)
                 m_midi(&M, &hold[j]);
-            if (hold_over && more && (hold_over == 1 || k <= 1024 || more == 2))
-                for (j = 0; j < 16; j++)
-                    m_clear(&M, j);
-            nh = hold_over = 0;
+            for (j = 0; hold_over && j < 16; j++)
+                m_clear(&M, j);
+            nh = hn = hold_over = 0;
             for (j = 0; j < n; j++)
                 m_midi(&M, &q[j]);
-            if (k > 1024) {                              /* more than the queue holds: every note let go */
-                wrong |= !more;
-                for (j = 0; j < 16; j++)
-                    m_clear(&M, j);
-            }
+            for (j = 0; k > 1024 && j < 16; j++)         /* more than the queue holds: every note let go */
+                m_clear(&M, j);
             *over += more;
             (*entered)++;
         }
@@ -1275,10 +1276,11 @@ int main(int argc, char **argv)
     ends(tmp);
 #ifdef __linux__
     {
-        char c[1400], self[600];
-        const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
-        self[n > 0 ? n : 0] = 0;
-        snprintf(c, sizeof c, "cp '%s' %s/gone && %s/gone --replaced %s/gone 2>/dev/null | grep -q 'deleted.*: opened'", self, tmp, tmp, tmp);
+        char c[1400];
+        /* (copied from the process: its path may already say " (deleted)", right after it was linked on a shared
+         * folder, which is the very case) */
+        snprintf(c, sizeof c, "cp /proc/%d/exe %s/gone && %s/gone --replaced %s/gone 2>/dev/null | grep -q 'deleted.*: opened'",
+                 (int)getpid(), tmp, tmp, tmp);
         CHECK(system(c) == 0, "a probe still runs when this program's own file was replaced (an update)");
     }
 #endif

@@ -11,10 +11,13 @@
 # (tests/projfw_e2e.sh), the States and projects holding the firmware's working memory, played (tests/states_e2e.sh), the page's States and projects through their API, played the same way (tests/store_e2e.sh), a project or a state opened while the Move is stopped silent and stopped (tests/loadstop_e2e.sh), a new random project (tests/projnew_e2e.sh), the takeover (tk1, tests/tkdemo: tests/tk_e2e.sh; ChoralRoot's CHORDS when a tk1 build of it is among them: tests/cr_tk_e2e.sh, and on RemoteFM1's clock and song position, shown and hidden: tests/cr_tk_sync_e2e.sh, tests/cr_hid_sync_e2e.sh), engine parameters (ep1: an ep1 build of ChoralRoot among them, the ENGINE knob page: tests/ep1_e2e.sh), Schwung's screen reader (tests/speech_e2e.sh; RemoteFM1's Speech mode: tests/speechmode_e2e.sh) and the firmwares' own words through it (the
 # FM-1 screen reader protocol: tests/fmreader_e2e.sh), Out: network MIDI and USB-A (tests/midiout_e2e.sh), the recorder
 # as the sampler app (tests/rec_e2e.sh), the take library as its Takes and Tools tabs (tests/takes_e2e.sh), the kit
-# (tests/kit_e2e.sh), the looper (tests/looper_e2e.sh), the Help panel's help key (tests/help_e2e.sh), the power button's Shut Down? (tests/power_e2e.sh), Listen here (tests/listen_e2e.sh), the page's Update (tests/update_e2e.sh).
+# (tests/kit_e2e.sh), the instruments' module host (tests/inst_test.sh, its TSan run is on the Mac: tests/inst_tsan_mac.sh), its probe in the real programs (tests/inst_probe_test.sh) and every image on disk (tests/inst_store_test.sh), the looper (tests/looper_e2e.sh), the Help panel's help key (tests/help_e2e.sh), the power button's Shut Down? (tests/power_e2e.sh), Listen here (tests/listen_e2e.sh), the page's Update (tests/update_e2e.sh).
 cd "$(dirname "$0")/.."
 fail=0
 build/tools/unit || fail=1
+tests/inst_test.sh "plain asan-ubsan" || fail=1
+tests/inst_probe_test.sh || fail=1
+tests/inst_store_test.sh || fail=1
 tests/bitident.sh || fail=1
 echo "glibc (the Move has 2.35)"
 for b in build/move/remotefm1-host build/fw/*.rfm1m; do

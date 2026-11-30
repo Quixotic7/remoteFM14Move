@@ -100,24 +100,28 @@ void inst_log_flush(void)                                /* (one thread) */
 }
 /* a module's MIDI out goes nowhere: taken (0 would mean "full, try again") */
 static int h_send(const uint8_t *msg, int len) { (void)msg; return len; }
-/* the mailbox a module may look at: never the Move's. A module that reads the audio input (MOVE_AUDIO_IN_OFFSET) gets
- * silence; what one writes there goes nowhere (its input part is silence again at every block) */
-static uint8_t g_mail[8192];
-static struct {
+/* what a module gets (its own: it may keep it, so it is never freed), with the mailbox it may look at: never the
+ * Move's, and no other module's (two modules render at once; this one's mutex guards this one). A module that reads the
+ * audio input (MOVE_AUDIO_IN_OFFSET) gets silence; what one writes there goes nowhere (its input part is silence again
+ * at every block) */
+typedef struct {
     host_api_v1_t api;
     void *tail[16];                                      /* (as fx.c's: a newer module's extra fields read NULL) */
-} g_host;
-static void host_init(void)
+    uint8_t mail[8192];
+} host_t;
+static host_t *host_new(void)
 {
-    if (g_host.api.api_version)
-        return;
-    g_host.api.mapped_memory = g_mail;
-    g_host.api.audio_out_offset = MOVE_AUDIO_OUT_OFFSET;
-    g_host.api.audio_in_offset = MOVE_AUDIO_IN_OFFSET;
-    g_host.api.log = h_log;
-    g_host.api.midi_send_internal = h_send;
-    g_host.api.midi_send_external = h_send;
-    fx_host_clock(&g_host.api);                          /* (last: it sets the version) */
+    host_t *h = calloc(1, sizeof *h);
+    if (!h)
+        return NULL;
+    h->api.mapped_memory = h->mail;
+    h->api.audio_out_offset = MOVE_AUDIO_OUT_OFFSET;
+    h->api.audio_in_offset = MOVE_AUDIO_IN_OFFSET;
+    h->api.log = h_log;
+    h->api.midi_send_internal = h_send;
+    h->api.midi_send_external = h_send;
+    fx_host_clock(&h->api);
+    return h;
 }
 /* (mod_emit_value, midi_inject_to_move, slot_recv_channel: NULL, "unsupported" by Schwung's header, which says to
  * guard them) */
@@ -300,7 +304,6 @@ inst_lib_t *inst_scan(const char *dir)
     int i, k;
     if (!L)
         abort();
-    host_init();
     if (!dir || !*dir)
         return L;
     snprintf(d, sizeof d, "%s/sound_generators", dir);
@@ -509,6 +512,8 @@ struct inst {
     int val_k, val_wait;                                 /* re-read one a block after a set (a preset's changes) */
     slow_t *pend, *work;                                 /* slow sets waiting; the worker's (its while it owns) */
     int npend, nwork;
+    uint32_t work_us;                                    /* the worker's (while it owns) longest set, and whose */
+    int work_k;
     ev_t hold[HOLDQ];                                    /* messages that came while the worker had it */
     int nhold, hold_over, muted;
     int want[NP];                                        /* .. and what the locks and knobs are to be: 0 nothing, */
@@ -747,7 +752,7 @@ static void live_set(inst_t *x, int k, const char *v)
 {
     const uint32_t us = (uint32_t)(call_set(x, x->mod->fx.p[k].key, v) / 1000u);
     if (us > x->st.worst_set_us)
-        x->st.worst_set_us = us;
+        x->st.worst_set_us = us, x->st.worst_set_k = k;
     if (us > INST_SLOW_US)
         __atomic_store_n(&x->mod->slow[k], 1, __ATOMIC_RELAXED);
 }
@@ -862,8 +867,11 @@ static void *worker_main(void *arg)
         while (sem_wait(&x->wake) != 0)
             ;                                            /* (a signal) */
         if (__atomic_load_n(&x->owner, __ATOMIC_ACQUIRE) == OWN_WORKER) {
-            for (i = 0; i < x->nwork; i++)
-                call_set(x, x->mod->fx.p[x->work[i].k].key, x->work[i].v);
+            for (i = 0; i < x->nwork; i++) {
+                const uint32_t us = (uint32_t)(call_set(x, x->mod->fx.p[x->work[i].k].key, x->work[i].v) / 1000u);
+                if (us > x->work_us)                     /* (not in st: the engine may read that meanwhile) */
+                    x->work_us = us, x->work_k = x->work[i].k;
+            }
             x->nwork = 0;
             __atomic_store_n(&x->owner, OWN_RENDER, __ATOMIC_RELEASE);
         }
@@ -909,8 +917,10 @@ void inst_render(inst_t *x, int16_t *out)
     }
     pthread_mutex_lock(x->mod->mu);
     t0 = now_ns();
-    memset(g_mail + MOVE_AUDIO_IN_OFFSET, 0, MOVE_AUDIO_BYTES_PER_BLOCK);
+    memset(((host_t *)x->mod->host)->mail + MOVE_AUDIO_IN_OFFSET, 0, MOVE_AUDIO_BYTES_PER_BLOCK);
     if (x->muted) {
+        if (x->work_us > x->st.worst_set_us)
+            x->st.worst_set_us = x->work_us, x->st.worst_set_k = x->work_k;
         if (x->npend == 0)
             take_back(x);
         in = 1, x->muted = 0;
@@ -985,6 +995,8 @@ static long image(inst_t *x)
 }
 long inst_turn(inst_t *x, const uint8_t **img)
 {
+    uint64_t t0;
+    uint32_t us;
     long n;
     int k;
     *img = NULL;
@@ -995,7 +1007,11 @@ long inst_turn(inst_t *x, const uint8_t **img)
     for (k = 0; k < x->mod->fx.np; k++)
         if (x->locked[k] && is_slow(x->mod, k))          /* (slow since, in another instance: the worker's to let go) */
             do_free(x, k);
+    t0 = now_ns();
     n = x->npend ? 0 : image(x);                         /* (a slow one among them: it is not in it yet) */
+    us = (uint32_t)((now_ns() - t0) / 1000u);
+    if (us > x->st.worst_turn_us)
+        x->st.worst_turn_us = us;
     pthread_mutex_unlock(x->mod->mu);
     if (n > 0)
         *img = x->sbuf;
@@ -1122,14 +1138,17 @@ static int load(inst_mod_t *m, char *err, size_t cap)
     plugin_api_v2_t *a;
     if (m->api)
         return 0;
-    host_init();
+    if (!m->host && !(m->host = host_new())) {
+        snprintf(err, cap, "%s: no memory", m->mid);
+        return -1;
+    }
     if (!m->dl && !(m->dl = dlopen(m->fx.so, RTLD_NOW | RTLD_LOCAL))) {
         const char *e = dlerror();
         snprintf(err, cap, "%s: %.150s", m->mid, e ? e : "dlopen");
         return -1;
     }
     init = (move_plugin_init_v2_fn)dlsym(m->dl, MOVE_PLUGIN_INIT_V2_SYMBOL);
-    a = init ? init(&g_host.api) : NULL;
+    a = init ? init(&((host_t *)m->host)->api) : NULL;
     if (!a || !a->create_instance || !a->render_block) {
         snprintf(err, cap, "%s: %s gave no instrument", m->mid, MOVE_PLUGIN_INIT_V2_SYMBOL);
         return -1;
@@ -1173,7 +1192,9 @@ inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask
 {
     inst_t *x = NULL;
     char *text = NULL, why[160] = "";
-    int kind = 0;
+    int kind = 0, rc;
+    uint64_t t0;
+    uint32_t load_us;
     *bad = 0;
     if (!m) {
         snprintf(err, cap, "no such instrument");
@@ -1196,11 +1217,15 @@ inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask
             return NULL;
         }
     }
-    if (load(m, err, cap) != 0 || !(x = calloc(1, sizeof *x))) {
+    t0 = now_ns();
+    rc = load(m, err, cap);
+    load_us = (uint32_t)((now_ns() - t0) / 1000u);
+    if (rc != 0 || !(x = calloc(1, sizeof *x))) {
         free(text);
         return NULL;
     }
     x->mod = m, x->api = m->api;
+    x->st.create_us = load_us;
     sem_init(&x->wake, 0, 0);
     x->pend = calloc(NP, sizeof *x->pend), x->work = calloc(NP, sizeof *x->work);
     x->sbuf = malloc(INST_HDR + INST_STATE_MAX + 2);
@@ -1221,7 +1246,9 @@ inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask
         if (had)
             sched_setaffinity(0, sizeof set, &set);
         nb = tids(before, 256);
+        t0 = now_ns();
         x->p = x->api->create_instance(m->fx.dir, NULL);
+        x->st.create_us += (uint32_t)((now_ns() - t0) / 1000u);
         na = tids(after, 256);
         for (i = 0; i < na; i++) {
             struct sched_param sp = { .sched_priority = 0 };
@@ -1240,7 +1267,9 @@ inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask
     }
 #else
     (void)cpu_mask;
+    t0 = now_ns();
     x->p = x->api->create_instance(m->fx.dir, NULL);
+    x->st.create_us += (uint32_t)((now_ns() - t0) / 1000u);
 #endif
     if (!x->p) {
         snprintf(err, cap, "%s: create_instance failed", m->mid);
@@ -1553,8 +1582,10 @@ static char *probe_run(inst_mod_t *m, size_t *len, int *status, int *hung)
         fcntl(3, F_SETFD, 0);
     else
         posix_spawn_file_actions_adddup2(&fa, fd[1], 3);
-#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+#ifdef __GLIBC__
+#if __GLIBC_PREREQ(2, 34)
     posix_spawn_file_actions_addclosefrom_np(&fa, 4);
+#endif
 #endif
     if ((k = posix_spawn(&pid, PROBE_EXE, &fa, NULL, argv, environ)) != 0) {
         fprintf(stderr, "inst: the probe cannot start: %s\n", strerror((int)k));

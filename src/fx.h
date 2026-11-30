@@ -56,6 +56,7 @@ typedef struct {
                                  * count_param), "" none */
     int chooser;                /* (FX_INST) a level names it as its list_param, count_param .. (any level), or how many
                                  * values it has is asked for: never locked (inst.c) */
+    int beside;                 /* (FX_INST) it is on a level that has a list_param (tools/inst_survey.c's list) */
 } fx_param_t;
 typedef struct {
     char name[32];              /* the level's name, "Name 2" for its second page */
