@@ -55,7 +55,8 @@ typedef struct inst_mod {
     int lossy;                      /* .. but does not bring all of its values back: they are saved beside it (kind 3) */
     long need_kb;                   /* the memory its first instance took in the probe */
     uint8_t back_ok[FX_MAX_PARAMS]; /* the probe: set elsewhere and back, nothing else changed (not enough by itself) */
-    uint8_t lock_ok[FX_MAX_PARAMS]; /* .. and not a chooser (inst_chooser): it may be locked */
+    uint8_t save_ok[FX_MAX_PARAMS]; /* .. and not a chooser (inst_chooser): its value may be set beside a state (kind 3) */
+    uint8_t lock_ok[FX_MAX_PARAMS]; /* .. and nothing a note could stay on by (inst_risky): it may be locked */
     uint8_t slow[FX_MAX_PARAMS];    /* slow (atomic bytes: render threads set them, every thread reads them) */
     void *dl, *api;                 /* loaded once, kept (a module may have threads and exit hooks) */
     void *host;                     /* what the module was given (inst.c host_t), its own mailbox in it */
@@ -143,6 +144,10 @@ void inst_log_flush(void);
  * asked for), or does something that cannot be taken back ("rnd", or the word init, reset, copy, swap, save, all ..):
  * never locked, whatever the probe found */
 int inst_chooser(const fx_param_t *p);
+/* 1: a lock of it could leave a note on or plays something of its own, which neither its value nor its state shows: a
+ * transpose or octave between a note-on and its note-off, a hold, a latch, voices; a pattern, MIDI out, a pad's own.
+ * Never locked; its value is still saved */
+int inst_risky(const fx_param_t *p);
 /* the child's side of the probe (main.c: --inst-probe DIR SO): 0 ok; what it found goes to descriptor 3 */
 int inst_probe_main(const char *dir, const char *so);
 extern int inst_probe_ms, inst_sweep_ms, inst_grace_ms;   /* the probe's times (the tests shorten them) */

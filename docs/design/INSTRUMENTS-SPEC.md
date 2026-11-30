@@ -341,3 +341,21 @@ then renames them; a project's change is all or none (`.undo-NN.*`, put back at 
 fresh and then both are written: both are kept.
 
 **Each module has its own mailbox**: two modules render at once, and one for all of them was a race.
+
+**Notes over a change of pitch, and a hold (the coordinator's review of stage A).** Braids looks for a note-off's voice at
+the pitch it would have *now*: its Octave changed while a note sounded (by a lock's start or end, or the knob) left the
+note on for good, and an all off did not end it, while the host held none. HUSH ONE's Hold, locked over a short step,
+left its note on. The survey had not looked: it only compared what the host holds. So:
+- `inst_risky`: transpose, octave, hold, latch, voices, polyphony, mono, legato, rhythm, pattern, midi and a pad's own are
+  never locked. `save_ok` is what `lock_ok` was: their values are still saved beside a state that loses them (kind 3).
+- A knob of transpose or octave lets the notes that are held go first (a slow one: just before its hand-over, with the
+  module's mutex held). Nothing held: nothing is sent. Other knobs leave notes alone.
+- Tests: `inst_test` "shifted" with `testshift`; each part taken out fails it. All 22 real modules, a new instance a case:
+  every lock at both ends in three orders (lock, note, free, off; lock, note, off, free; note, lock, off, free), and
+  every knob at both ends under a note: silent within 20 s, except sounds that also ring when set before the note. Ten
+  of them made no sound, or next to none, with that note (Forge, Granny, KrautDrums, MrDrums, MrSample, Multisampler,
+  Radio Garden, Sample Slicer, SF2 Player, TinySID): for those only the words protect. Surge XT and Weird Dreams have
+  no locks.
+
+**The coordinator's answers:** MrHyde stays refused. Both readings of decision 4 (only a new error counts; an unusable
+flash.bin is kept and it starts fresh) are accepted. Surge XT's change of HOME is accepted (the host reads neither).

@@ -1,0 +1,76 @@
+{
+ "id": "testshift",
+ "name": "Shift Test",
+ "abbrev": "SH",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "api_version": 2,
+ "capabilities": {
+  "component_type": "sound_generator",
+  "ui_hierarchy": {
+   "levels": {
+    "root": {
+     "name": "Main",
+     "knobs": [
+      "octave_transpose",
+      "slow_transpose",
+      "hold",
+      "tone",
+      "threshold",
+      "rhythm_3"
+     ],
+     "params": [
+      {
+       "key": "octave_transpose",
+       "name": "Octave",
+       "type": "int",
+       "min": -3,
+       "max": 3,
+       "default": 0
+      },
+      {
+       "key": "slow_transpose",
+       "name": "Shift",
+       "type": "int",
+       "min": 0,
+       "max": 3,
+       "default": 0
+      },
+      {
+       "key": "hold",
+       "name": "Hold",
+       "type": "int",
+       "min": 0,
+       "max": 1,
+       "default": 0
+      },
+      {
+       "key": "tone",
+       "name": "Tone",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "threshold",
+       "name": "Threshold",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "rhythm_3",
+       "name": "Beat",
+       "type": "int",
+       "min": 0,
+       "max": 9,
+       "default": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

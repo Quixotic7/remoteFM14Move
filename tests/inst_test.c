@@ -193,7 +193,7 @@ static void scan(const char *tmp)
     inst_mod_t *m;
     int i, sorted = 1;
     L = inst_scan(MODS);
-    CHECK(L->n == 12, "%d instruments listed", L->n);
+    CHECK(L->n == 13, "%d instruments listed", L->n);
     for (i = 1; i < L->n; i++)
         sorted &= strcasecmp(L->mod[i - 1].name, L->mod[i].name) <= 0;
     CHECK(sorted, "A-Z by name");
@@ -904,6 +904,73 @@ static int replaced(const char *self)                    /* (this program's own 
 }
 
 /* ================================================================ the order of what is queued, and every note let go */
+/* ================================================================ notes over a change of pitch (testshift: its source) */
+static void shifted(void)
+{
+    static const char *const NO[] = { "octave_transpose", "slow_transpose", "hold", "rhythm_3" }, *const YES[] = { "tone", "threshold" };
+    static const char *const MOVE[] = { "octave_transpose", "slow_transpose" };
+    char err[300], why[160], *t;
+    int (*P_said)(void);
+    void *dl;
+    int bad, i, k, c, kind = 0, said[2];
+    uint32_t ver;
+    uint8_t *img = NULL;
+    long n;
+    slot_t s;
+    inst_t *x = must(open_("sw-testshift", NULL, 0, &bad, err), err);
+    inst_mod_t *m = mod("sw-testshift");
+    dl = dlopen(m->fx.so, RTLD_NOW | RTLD_NOLOAD);
+    if (!dl || (*(void **)&P_said = dlsym(dl, "testshift_midi"), !P_said))
+        printf("  FAIL  testshift's own answers\n"), exit(1);
+    for (i = 0; i < 4; i++) {
+        k = par(m, NO[i]);
+        CHECK(!m->lock_ok[k] && m->core.params[k].nolock && m->back_ok[k], "%s passes the probe and still may not be locked", NO[i]);
+    }
+    for (i = 0; i < 2; i++)
+        CHECK(m->lock_ok[par(m, YES[i])], "the control: %s may be locked", YES[i]);
+    slot_start(&s, x);
+    on(x, 60, 100);
+    CHECK(peak(&s, 3) > 1000, "the control: its note sounds");
+    inst_set(x, par(m, "tone"), 50);
+    CHECK(peak(&s, 3) > 1000 && inst_held(x) == 1, "the control: another knob leaves a held note alone");
+    on(x, 60, 0);
+    peak(&s, 2);
+    CHECK(peak(&s, 3) == 0, "the control: its note-off ends it");
+    for (i = 0; i < 2; i++)                              /* (each of the two, quick and slow; back again too) */
+        for (c = 0; c < 4; c++) {
+            k = par(m, MOVE[i]);
+            on(x, 60, 100), on(x, 67, 100);
+            if (c < 2)
+                block(&s);
+            inst_set(x, k, i ? c & 1 ? 0 : 2 : c & 1 ? 3 : 5);   /* (c 2, 3: in the notes' own block) */
+            if (c == 1)
+                on(x, 72, 100);                          /* (after the knob, before a slow one is set) */
+            block(&s);
+            for (n = 0; n < 200 && inst_busy(x); n++)
+                nap(1), block(&s);
+            on(x, 60, 0), on(x, 67, 0), on(x, 72, 0);
+            peak(&s, 3);
+            CHECK(peak(&s, 5) == 0 && inst_held(x) == 0, "%s moved under notes (%d): none stays on", MOVE[i], c);
+            on(x, 50, 100);
+            CHECK(peak(&s, 3) > 1000, ".. and the next note sounds");
+            on(x, 50, 0), peak(&s, 3);
+        }
+    said[0] = P_said();                                  /* (nothing held: not a word to it) */
+    inst_set(x, par(m, "octave_transpose"), 6), peak(&s, 2);
+    said[1] = P_said();
+    CHECK(said[0] > 0 && said[0] == said[1], "no note held: the knob sends it no note-offs (%d, %d)", said[0], said[1]);
+    slot_stop(&s);
+    /* its octave may not be locked, and is still saved (its state has it not) */
+    n = inst_close(x, &img);
+    t = n > 0 ? inst_img_text(img, (size_t)n, "sw-testshift", &kind, why, sizeof why) : NULL;
+    CHECK(t && m->lossy && kind == INST_K_BOTH && strstr(t, "octave_transpose=3\n"), "a value that may not be locked is saved beside the state: %s", t ? t : "none");
+    free(t);
+    x = open_("sw-testshift", img, (size_t)n, &bad, err);
+    CHECK(x && bad == 0 && inst_vals(x, &ver)[par(m, "octave_transpose")] == 6, ".. and comes back (%d %s)", bad, err);
+    inst_close(x, NULL);
+    free(img);
+}
+
 /* testpoly's truth (its source): a voice a note-on, so one off too few, or one out of order, shows */
 static int (*P_last)(void), (*P_voices)(int, int, int), (*P_pedal)(int, int), (*P_val)(int, int);
 static inst_t *poly(int *no)
@@ -1363,6 +1430,7 @@ int main(int argc, char **argv)
     RUN("saved") saved();
     RUN("order") order();
     RUN("lossy") lossy();
+    RUN("shifted") shifted();
     RUN("slow") slow();
     RUN("sweep") sweep();
 #ifndef OLD_INST

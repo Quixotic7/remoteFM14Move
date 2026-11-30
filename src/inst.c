@@ -228,6 +228,33 @@ int inst_chooser(const fx_param_t *p)
     return p->chooser || p->maxp[0] || does(p->key) || does(p->name);
 }
 /* a module's folder: 0 listed (m filled), -1 not (why, for the log, "" nothing to say) */
+/* it moves the pitch notes are played at: a module may look for the new pitch at an older note's note-off (Braids: the
+ * note stays on, and an all off does not end it), so what is held is let go before it is set */
+static int shifts(const fx_param_t *p)
+{
+    return strcasestr(p->key, "transpose") || strcasestr(p->name, "transpose") || strcasestr(p->key, "octave") ||
+           strcasestr(p->name, "octave");
+}
+static int word_of(const char *t, const char *const *w, size_t nw)
+{
+    size_t n, i;
+    while (*t) {
+        for (n = 0; isalnum((unsigned char)t[n]); n++)
+            ;
+        for (i = 0; i < nw; i++)
+            if (n == strlen(w[i]) && !strncasecmp(t, w[i], n))
+                return 1;
+        t += n ? n : 1;
+    }
+    return 0;
+}
+int inst_risky(const fx_param_t *p)
+{
+    static const char *const W[] = { "hold", "latch", "voices", "polyphony", "poly", "mono", "legato", "rhythm",
+                                     "pattern", "midi", "pad" };
+    const size_t n = sizeof W / sizeof W[0];
+    return shifts(p) || word_of(p->key, W, n) || word_of(p->name, W, n);
+}
 static int scan_one(inst_mod_t *m, const char *dir, const char *folder, char *why, size_t cap)
 {
     char p[1200], t[600], dsp[128] = "";
@@ -756,6 +783,15 @@ static void let_all_notes(inst_t *x)
         give(x, m, 3);
     }
 }
+/* .. when there are any (or the pedal is down): not a word to the module otherwise */
+static void let_held(inst_t *x)
+{
+    int c, any = inst_held(x) > 0;
+    for (c = 0; c < 16; c++)
+        any |= x->pedal[c];
+    if (any)
+        let_all_notes(x);
+}
 /* a slow set waiting for the worker: the latest value of each, in the order they were first asked */
 static void slow_add(inst_t *x, int k, const char *v)
 {
@@ -786,9 +822,12 @@ static void do_set(inst_t *x, int k, int v)
     if (x->locked[k])
         snprintf(x->base[k], sizeof x->base[k], "%s", t);   /* (a lock holds it: this is what a free goes back to) */
     else if (is_slow(x->mod, k))
-        slow_add(x, k, t);
-    else
+        slow_add(x, k, t);                               /* (let_shifted lets the notes go: more may come first) */
+    else {
+        if (shifts(&x->mod->fx.p[k]))
+            let_held(x);
         live_set(x, k, t);
+    }
 }
 static void do_free(inst_t *x, int k)
 {
@@ -899,6 +938,15 @@ static void *worker_main(void *arg)
             return NULL;                                 /* (after the sets it was given) */
     }
 }
+/* before a hand-over, still the only one in the module: one of the slow sets moves the pitch: the notes let go */
+static void let_shifted(inst_t *x)
+{
+    int i, any = 0;
+    for (i = 0; i < x->npend; i++)
+        any |= shifts(&x->mod->fx.p[x->pend[i].k]);
+    if (any)
+        let_held(x);
+}
 /* the waiting slow sets to the worker, which owns the instance from here on */
 static void hand_over(inst_t *x)
 {
@@ -947,6 +995,7 @@ void inst_render(inst_t *x, int16_t *out)
     }
     drain(x);
     if (in && x->npend) {                                /* (another slow set already: still silent) */
+        let_shifted(x);
         pthread_mutex_unlock(x->mod->mu);
         x->st.muted++;
         hand_over(x);
@@ -962,6 +1011,7 @@ void inst_render(inst_t *x, int16_t *out)
         if (v >= 0 && v != x->val[k])
             x->val[k] = (uint16_t)v, x->val_ver++;
     }
+    let_shifted(x);
     dt = now_ns() - t0;
     pthread_mutex_unlock(x->mod->mu);
     x->ns += dt;
@@ -1000,7 +1050,7 @@ static long image(inst_t *x)
                 char t[VTEXT];
                 const size_t room = INST_STATE_MAX - o;
                 int w;
-                if (!x->mod->lock_ok[k] || call_get(x, x->mod->fx.p[k].key, t, sizeof t) <= 0 || strchr(t, '\n'))
+                if (!x->mod->save_ok[k] || call_get(x, x->mod->fx.p[k].key, t, sizeof t) <= 0 || strchr(t, '\n'))
                     continue;
                 w = snprintf(text + o, room, "%s=%s\n", x->mod->fx.p[k].key, t);
                 if (w < 0 || (size_t)w >= room)
@@ -1126,7 +1176,7 @@ static int lines_in(inst_t *x, const char *p, int only)
                 if (strcmp(x->mod->fx.p[k].key, key))
                     continue;
                 got = call_get(x, key, now, sizeof now) > 0 && !strcmp(now, v);
-                if (!only || (!got && x->mod->lock_ok[k])) {
+                if (!only || (!got && x->mod->save_ok[k])) {
                     call_set(x, key, v);
                     got = call_get(x, key, now, sizeof now) > 0 && !strcmp(now, v);
                 }
@@ -1882,7 +1932,8 @@ static int probe(inst_mod_t *m, char *err, size_t cap)
             m->lossy = l == 1;
         else if (sscanf(line, "p %d %d %llu", &k, &l, &us) == 3 && k >= 0 && k < m->fx.np) {
             m->back_ok[k] = l == 1;
-            m->lock_ok[k] = l == 1 && us <= INST_SLOW_US && !is_slow(m, k) && !inst_chooser(&m->fx.p[k]);
+            m->save_ok[k] = l == 1 && us <= INST_SLOW_US && !is_slow(m, k) && !inst_chooser(&m->fx.p[k]);
+            m->lock_ok[k] = m->save_ok[k] && !inst_risky(&m->fx.p[k]);
             if (us > INST_SLOW_US)
                 __atomic_store_n(&m->slow[k], 1, __ATOMIC_RELAXED);
         }
