@@ -303,3 +303,41 @@ the real modules, the screens. `unit.c` has not been run since fx.c's planner wa
   sends, "Too busy", projects, States, undo, the merged browser list, speech, the status; the looper, sampler and kit
   beside it; `tests/inst_e2e.sh`. The existing suite passes.
 - **C. The page, the docs, the screens,** the whole suites, the mutation checks of the engine's protections.
+
+## 8. Stage A, as built (2026-11-29). Where it differs from section 6, this is how it is
+
+`src/inst.h`, `src/keep.h` and `src/storage.h` have the contracts; this is only what changed.
+
+**The order of what is queued.** By frame, the same frame as it came; but one note's messages, and a channel's notes,
+pedal and all offs, keep the order they were asked in whatever their frames (a live note-off has frame 0, a step's
+note-on 64). `inst_all_off` is after every note-on asked before it and before every one asked after. A lock's, a free's
+and a set's order is their frames; a free that must be after all that is queued (a Stop, a mute) has the frame
+`INST_AFTER`. Each note-on is counted, and an all off gives as many note-offs. A full queue gives up the knob or lock
+that a later one replaces anyway, then a message that lets nothing go; a lost message lets every note go. The test is
+random play against a model (`inst_test` "stress": its seed is printed, `INST_SEED=` runs it again; the seeds that found
+something are kept).
+
+**Which parameters may be locked.** Not a chooser (decision 6); not one whose words say it does something or works on
+all at once ("rnd" anywhere; the words init, reset, copy, swap, save, all ..); and only what the probe has seen come back
+exactly: it says the value it was given (a button does not), no other parameter says anything else meanwhile (a pad's
+picker), another pad's note is played before it is set back (a value of the last played pad would be set on the wrong
+one), and then every parameter's value **and** the state are what they were. Once at its two ends in an instance as it is
+made (Granny's quality holds its density to a limit that only the default is past), then with the others moved, twice.
+
+**The probe** refuses every end but its success line, its last line and an exit of 0 (a signal, another exit, an exit
+of 0 from inside the module, a hang; in its parameters too), and the reason names the parameter and value it was at. It
+starts `/proc/self/exe` itself, so it still works when an update has replaced the host's file. The child ends with the
+host, and is the one to go when memory runs out.
+
+**The stored sound** has a third kind (3): the module's state **and** the values of the parameters that may be locked,
+for a module whose state does not bring them all back (the probe finds out: Hera's volume). The state is set first, then
+only the values that differ. "The module's own error" of decision 4 is one it did not have before its stored sound (an
+SF2 Player without its SoundFont always has one).
+
+**The images on disk** (`src/keep.c`, a firmware's and an instrument's, on every path): kept copies are hard links
+`<bin>.kept-N` with `.kept-N.json` and `.kept-N.mem` (N 1..8), not `flash-kept.bin`. A write makes every file first,
+then renames them; a project's change is all or none (`.undo-NN.*`, put back at the next start: `keep_recover` in
+`st_init`). The engine opens a project's slot without flash.bin (path2 empty), so a copy that could not be used starts
+fresh and then both are written: both are kept.
+
+**Each module has its own mailbox**: two modules render at once, and one for all of them was a race.
