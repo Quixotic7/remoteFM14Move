@@ -43,6 +43,7 @@ typedef struct {
     int fx_budget;                /* an FX module's CPU budget, permille of real time (0: 200); past it: "Too busy" */
     int frame_ms_active, frame_ms_bg;   /* frame() every this many device ms for the slot on screen and for the
                                          * others (README "Frames"; 0: 33 and 200; 15: the ABI's own) */
+    int inst_budget;              /* an instrument's whole slot, the same (0: INST_BUDGET) */
     int test_api;                 /* tests: engine_test_midi (sequencer MIDI from outside) */
     /* the FM-1 on USB-A (fm1link.h): off, the screen's bytes a second, USB-A packets a transfer (0: the defaults) */
     int fm1_off;

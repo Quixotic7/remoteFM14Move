@@ -441,6 +441,14 @@ static uint32_t fnv(const uint8_t *p, size_t n)
 }
 static void w32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
 static uint32_t r32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+uint64_t inst_img_hash(const uint8_t *b, size_t n)
+{
+    uint64_t h = 14695981039346656037ull;
+    size_t i;
+    for (i = 0; i < n; i++)
+        h = (h ^ b[i]) * 1099511628211ull;
+    return h ? h : 1;
+}
 int inst_img_is(const uint8_t *b, size_t n) { return b && n >= sizeof MAGIC && !memcmp(b, MAGIC, sizeof MAGIC); }
 uint32_t inst_img_make(uint8_t *o, const char *id, int kind, const char *text, uint32_t n)
 {

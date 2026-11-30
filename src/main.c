@@ -25,6 +25,7 @@
  *     --fx-dir      the Schwung modules hosted as MIDI FX and audio FX (midi_fx/, audio_fx/; default
  *                   /data/UserData/schwung/modules on the Move, none on the simulator)
  *     --fx-budget   an FX module's CPU budget, permille of a core (default 200); past it the module is refused
+ *     --inst-budget an instrument's (a whole slot's; default 600)
  *     --test-api    (tests) POST /api/test/midi: sequencer MIDI from outside
  *     --fx-probe KIND DIR SO   (internal) load one FX module in this child process and exit 0 (fx.c's crash probe)
  *     --inst-probe DIR SO      (internal) the same for an instrument, its findings to descriptor 3 (inst.c's probe)
@@ -101,7 +102,7 @@ int main(int argc, char **argv)
     const char *index_arg = NULL, *url = NULL, *fx_dir = NULL, *module_arg = NULL;
     static char module_dir[PATH_MAX];
     int frame_active = 0, frame_bg = 0;
-    int fx_budget = 0, test_api = 0, fm1_off = 0, fm1_cap = 0, fake_fm1 = 0, no_ain = 0, fm1_wifi_off = 0, fm1_usba_screen = 0;
+    int inst_budget = 0, fx_budget = 0, test_api = 0, fm1_off = 0, fm1_cap = 0, fake_fm1 = 0, no_ain = 0, fm1_wifi_off = 0, fm1_usba_screen = 0;
     int threads = 1, cpu2 = 1, rt_threads = 1, midi_out = 0, midi_clock = 0;
     char heal[PATH_MAX];
     const char *fm1_addr = NULL;
@@ -166,6 +167,8 @@ int main(int argc, char **argv)
             fx_dir = argv[++i];
         else if (!strcmp(argv[i], "--fx-budget") && i + 1 < argc)
             fx_budget = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--inst-budget") && i + 1 < argc)
+            inst_budget = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--frame-ms") && i + 1 < argc) {   /* ACTIVE[,BACKGROUND] */
             const char *v = argv[++i], *cm = strchr(v, ',');
             frame_active = atoi(v);
@@ -237,7 +240,7 @@ int main(int argc, char **argv)
         } else {
             fprintf(stderr, "usage: remotefm1-host [--root DIR] [--port N] [--no-mdns] [--splash MS] [--lead N] [--fw ID] "
                             "[--firmwares DIR] [--site DIR] [--help-json FILE] [--catalog-index FILE] [--catalog-url URL] [--log-cap BYTES] "
-                            "[--dev-firmwares DIR] [--module-dir DIR] [--frame-ms A[,B]] [--fx-dir DIR] [--fx-budget PERMILLE] [--test-api] [--threads 0|1] [--no-cpu2] [--no-rt-threads] [--no-fm1] [--fm1-bps N] [--fm1-cap N] [--no-fm1-wifi] [--fm1-addr HOST[:PORT]] [--fm1-usba-screen] [--fake-fm1] "
+                            "[--dev-firmwares DIR] [--module-dir DIR] [--frame-ms A[,B]] [--fx-dir DIR] [--fx-budget PERMILLE] [--inst-budget PERMILLE] [--test-api] [--threads 0|1] [--no-cpu2] [--no-rt-threads] [--no-fm1] [--fm1-bps N] [--fm1-cap N] [--no-fm1-wifi] [--fm1-addr HOST[:PORT]] [--fm1-usba-screen] [--fake-fm1] "
                             "[--rtp-port N] [--no-rtp] [--midi-out] [--midi-out-clock] "
                             "[--screen-reader on|off|auto] [--tts-sidecar PATH] [--tts-shm NAME] [--tts-config DIR] "
                             "[--no-audio-in] [--sim-audio-in F.wav] [--takes-dir DIR] [--samples-dir DIR] [--core-library DIR] [--sim-dir DIR] [--capture DIR --capture-seconds S]\n");
@@ -294,6 +297,7 @@ int main(int argc, char **argv)
         c.log_cap = log_cap;
         c.fx_dir = fx_dir;
         c.fx_budget = fx_budget;
+        c.inst_budget = inst_budget;
         c.frame_ms_active = frame_active;
         c.frame_ms_bg = frame_bg;
         c.test_api = test_api;

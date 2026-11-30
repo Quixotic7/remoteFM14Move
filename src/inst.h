@@ -81,6 +81,7 @@ void inst_lib_free(inst_lib_t *lib);
  * may be locked, set after it where they differ). A firmware's image never starts so */
 enum { INST_K_STATE = 1, INST_K_PARAMS = 2, INST_K_BOTH = 3 };
 int inst_img_is(const uint8_t *b, size_t n);             /* 1: an instrument's (its first bytes), whatever else */
+uint64_t inst_img_hash(const uint8_t *b, size_t n);      /* never 0: the same image as the last one written? */
 /* the whole of it checked, for this id: its text (NUL-ended, malloc'd) and kind; NULL with why */
 char *inst_img_text(const uint8_t *b, size_t n, const char *id, int *kind, char *why, size_t cap);
 /* out: INST_HDR + n + 1 bytes; returns INST_HDR + n */

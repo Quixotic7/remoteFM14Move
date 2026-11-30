@@ -37,6 +37,7 @@
 #include "fsvc.h"
 #include "fwrt.h"
 #include "fx.h"
+#include "inst.h"
 #include "memsnap.h"
 #include "minijson.h"
 #include "mr_core.h"
@@ -169,6 +170,9 @@ static const int16_t *ain_take(uint32_t now)
 }
 
 /* ------------------------------------------------------------------ state (the engine thread's) --- */
+/* where a message to a slot comes from (slots_midi): the pads played live, the sequencer, each MIDI FX, each slot's own
+ * MIDI out */
+enum { SRC_LIVE = 0, SRC_SEQ, SRC_FX, SRC_OUT = SRC_FX + RFM_MOVE_FX_SLOTS, SRC_N = SRC_OUT + NSLOT };
 typedef struct {
     fw_t fw;
     int on;                    /* a firmware runs here */
@@ -225,10 +229,36 @@ typedef struct {
      * taken and the last one's cost; restored: this instance came from a snapshot (not booted from its flash) */
     uint32_t mem_ms, in_seen;
     uint32_t snaps, snap_us, restored;
+    /* a Schwung instrument (inst.h; "instruments" below): never with on, so nothing that reads fw can meet one. Set and
+     * cleared between two blocks only (inst_put, inst_out) */
+    inst_t *in;
+    uint32_t in_gen;                     /* what the slot holds, for the results of its States: a late one is closed */
+    uint32_t in_ver, in_lkf[RFM_MOVE_FX_PARAMS];   /* its values last given to the core; this block's locks' frames */
+    uint8_t in_told[RFM_MOVE_FX_PARAMS]; /* the core knows this parameter is too slow for a step */
+    float in_mg;                         /* the volume knob's gain at the end of its last block */
+    uint8_t gave[SRC_N][16][129];        /* the notes (128: the pedal) each source has on here: who gets their end */
+    /* its sound on disk: its changes and messages at the last image taken, when they moved; the last images written
+     * (inst_img_hash, 0 unknown); due: at the next turn; base: the first one, of what was loaded */
+    uint32_t in_ch, in_in, in_seen_ch, in_dms, in_ms, in_try;
+    int in_due, in_base;
+    uint64_t in_hf, in_hp;
+    int in_owe;                          /* a project left while its worker had it: its copy still to be written, -1 */
+    uint32_t in_over;
+    uint64_t in_ns_mark;
+    char in_want[RFM_MOVE_FW_ID_MAX];    /* an instrument asked for by hand, on its way ("" none) */
+    int pfw_opening;                     /* a project's instrument on its way: the core told so, its wait is 20 s */
+    uint32_t pfw_t0, pfw_said;
 } slot_t;
 
 static slot_t SL[NSLOT];
 static int g_active;
+static inst_lib_t *g_ilib;                   /* the instruments installed (made at start; outlives every instance) */
+static int g_inst_budget, g_inst_flush;
+static int slot_has(int s) { return SL[s].on || SL[s].in; }   /* a firmware or an instrument plays here */
+static const char *slot_id(int s) { return SL[s].on ? SL[s].fw.id : SL[s].in ? inst_mod(SL[s].in)->id : ""; }
+static const char *slot_name(int s) { return SL[s].on ? SL[s].fw.name : SL[s].in ? inst_mod(SL[s].in)->name : ""; }
+static const char *slot_ver(int s) { return SL[s].on ? SL[s].fw.version : SL[s].in ? inst_mod(SL[s].in)->version : ""; }
+static int slot_is(int s, const char *id) { return slot_has(s) && !strcmp(slot_id(s), id); }
 static int g_proj_open = -1;                 /* (rfm1cs 0.13.0) the project the slots' memories belong to */
 static uint32_t g_pfw_shown, g_pfw_ended;    /* .. its loading screen came up, went (the status: tests) */
 static int g_master = -1;                    /* the volume knob's MASTER, -1 not touched yet */
@@ -318,7 +348,9 @@ static size_t g_tx_n;
 typedef struct {
     rfm_move_act_t a;
     char id[RFM_MOVE_FW_ID_MAX];
+    uint32_t t0, ser;                        /* (instruments) waiting since (0 not yet); ACT_INST_BUSY's instance */
 } defer_t;
+#define ACT_INST_BUSY 250                    /* (ours, deferred) an instrument over its budget: taken out */
 static defer_t g_defer[64];
 static int g_ndefer;
 static int g_save_all;                       /* the Move is going: every flash now */
@@ -560,6 +592,28 @@ static char *keep_list(void)
 
 static void slots_tell(void);
 
+/* the core's list: the catalog's entries (their indexes as rfm_move_fw_installed has them), then the instruments, A-Z.
+ * The one before is freed once the core has the new one */
+static void list_give(void)
+{
+    static rfm_move_fw_t *was;
+    const int n = g_cat->n, ni = g_ilib ? g_ilib->n : 0;
+    rfm_move_fw_t *l = ni ? calloc((size_t)(n + ni), sizeof *l) : NULL;
+    int i;
+    if (l) {
+        memcpy(l, g_cat->list, (size_t)n * sizeof *l);
+        for (i = 0; i < ni; i++) {
+            const inst_mod_t *m = &g_ilib->mod[i];
+            rfm_move_fw_t *e = &l[n + i];
+            e->id = m->id, e->name = m->name, e->version = e->installed = m->version[0] ? m->version : "1";
+            e->desc = m->desc, e->cat = 255, e->inst = 1, e->abbrev = m->abbrev[0] ? m->abbrev : NULL;
+        }
+    }
+    rfm_move_fw_list(&S->core, l ? l : g_cat->list, l ? n + ni : n);
+    free(was);
+    was = l;
+}
+
 /* a new catalog (the storage module's network thread made it): taken on the engine's thread (the core reads the list
  * only inside its calls, on this thread). The same index and entries: only what is installed changed (a download, a
  * sweep): the entries are updated in place (rfm_move_fw_installed), so the browser keeps its place. Otherwise a new list
@@ -590,7 +644,7 @@ static void cat_take(cat_t *n)
         cat_t *old = g_cat;
         g_cat = n;
         if (S)
-            rfm_move_fw_list(&S->core, g_cat->list, g_cat->n);
+            list_give();
         cat_free(old);
         if (S)
             slots_tell();
@@ -664,11 +718,58 @@ static void sock_close(void)
 /* ------------------------------------------------------------------ the session's events --- */
 static void slot_midi(int s, const uint8_t *b, int n, uint32_t frame)
 {
+    if (SL[s].in) {   /* (an instrument: first, its on is 0) */
+        int k;
+        inst_midi(SL[s].in, b, n, frame);
+        if (n == 3 && (b[0] & 0xF0) == 0x90 && b[2])
+            SL[s].notes++;
+        if (n == 3 && (b[0] & 0xF0) == 0xB0 && (b[1] == 123 || b[1] == 120))
+            for (k = 0; k < SRC_N; k++)
+                memset(SL[s].gave[k][b[0] & 15], 0, sizeof SL[s].gave[k][0]);
+        return;
+    }
     if (!SL[s].on)   /* (empty, or its firmware starting on the boot thread) */
         return;
     fw_midi(&SL[s].fw, b, n, SL[s].fw.frames_done + frame);
     if (n == 3 && (b[0] & 0xF0) == 0x90 && b[2])
         SL[s].notes++;
+}
+
+/* a message of one source to the slots in mask. An instrument that has a note (or the pedal) of that source on gets its
+ * end too, wherever the source plays now: the slot played, a track filter or a MIDI FX's way may have changed since, and
+ * no note may stay on. The firmwares' way is as it always was */
+static void slots_midi(int mask, int src, const uint8_t *b, int n, uint32_t frame)
+{
+    const int st = b[0] & 0xF0, c = b[0] & 15, d = n > 1 ? b[1] & 127 : 0;
+    const int k = n != 3 ? -1 : st == 0x90 || st == 0x80 ? d : st == 0xB0 && d == 64 ? 128 : -1;
+    const int on = k == 128 ? b[2] >= 64 : st == 0x90 && n == 3 && b[2];
+    int s;
+    for (s = 0; s < NSLOT; s++) {
+        uint8_t *g = k >= 0 ? &SL[s].gave[src][c][k] : NULL;
+        int to = mask >> s & 1;
+        if (SL[s].in && g) {
+            if (on && to)
+                *g = (uint8_t)(k == 128 ? 1 : *g < 255 ? *g + 1 : 255);
+            else if (!on && *g)
+                to = 1, --*g;
+        }
+        if (to)
+            slot_midi(s, b, n, frame);
+    }
+}
+/* what those sources (bits) have on at an instrument, let go */
+static void gave_off(int s, unsigned srcs)
+{
+    int src, c, k;
+    if (!SL[s].in)
+        return;
+    for (src = 0; src < SRC_N; src++)
+        for (c = 0; (srcs >> src & 1) && c < 16; c++)
+            for (k = 0; k <= 128; k++) {
+                const uint8_t m[3] = { (uint8_t)((k < 128 ? 0x80 : 0xB0) | c), (uint8_t)(k < 128 ? k : 64), 0 };
+                for (; SL[s].gave[src][c][k]; SL[s].gave[src][c][k]--)
+                    inst_midi(SL[s].in, m, 3, 0);
+            }
 }
 
 /* a sequencer message (track 1..16) after MIDI FX slot `from`: through the rest of the chain (each slot acts on the
@@ -679,7 +780,8 @@ static void slot_midi(int s, const uint8_t *b, int n, uint32_t frame)
  * slot only, as without MIDI FX */
 static void chain_midi(int from, int track, int live, const uint8_t *b, int n, uint32_t frame)
 {
-    int k, s;
+    const int src = from ? SRC_FX + from - 1 : live >= 0 ? SRC_LIVE : SRC_SEQ;
+    int k, s, mask = 0;
     if (track < 1 || track > 16)
         return;
     for (k = from; k < RFM_MOVE_FX_SLOTS; k++) {
@@ -695,14 +797,13 @@ static void chain_midi(int from, int track, int live, const uint8_t *b, int n, u
             return;
         }
     }
-    if (live >= 0) {
-        if (live < NSLOT && SL[live].on)
-            slot_midi(live, b, n, frame);
-        return;
-    }
-    for (s = 0; s < NSLOT; s++)
-        if (SL[s].on && (rfm_move_fw_sounding(&S->core) >> s & 1) && (SL[s].filt >> (track - 1) & 1))
-            slot_midi(s, b, n, frame);
+    if (live >= 0)
+        mask = live < NSLOT && slot_has(live) ? 1 << live : 0;
+    else
+        for (s = 0; s < NSLOT; s++)
+            if (slot_has(s) && (rfm_move_fw_sounding(&S->core) >> s & 1) && (SL[s].filt >> (track - 1) & 1))
+                mask |= 1 << s;
+    slots_midi(mask, src, b, n, frame);
 }
 
 /* (rfm1cs 0.6.6) a slot's MIDI out (fw_midi_out's packets) where the Routing page sends it: its channel messages into
@@ -726,8 +827,8 @@ static void route_out(int s, const uint32_t *pk, int n)
         if (st < 0x80 || st >= 0xF0 || (pk[i] & 0x0F) < 0x8 || (pk[i] & 0x0F) > 0xE)
             continue;   /* (channel messages only: CIN 8..E) */
         for (t = 0; t < NSLOT; t++)
-            if (t != s && (r >> t & 1) && SL[t].on)
-                slot_midi(t, m, len, 0);
+            if (t != s && (r >> t & 1) && slot_has(t))
+                slots_midi(1 << t, SRC_OUT + s, m, len, 0);
     }
 }
 
@@ -740,7 +841,7 @@ static void route_midi(const rfm_move_act_t *a)
                                                          * loaded firmware, so their own sequencers and arps follow */
         int t;
         for (t = 0; t < NSLOT; t++)
-            if (SL[t].on)
+            if (slot_has(t))
                 slot_midi(t, a->bytes, a->n, a->frame);
         return;
     }
@@ -752,7 +853,7 @@ static void route_midi(const rfm_move_act_t *a)
         const int to = a->dest >= 1 && a->dest <= NSLOT ? a->dest - 1 : g_active;
         if (a->bytes[0] >= 0x80 && a->bytes[0] < 0xF0 && a->n <= 3)
             chain_midi(0, (a->bytes[0] & 0x0F) + 1, to, a->bytes, a->n, a->frame);
-        else if (SL[to].on)
+        else if (slot_has(to))
             slot_midi(to, a->bytes, a->n, a->frame);
         return;
     }
@@ -795,6 +896,11 @@ static void job_write(const char *path, const uint8_t *b, uint32_t n)
 static void notes_off_all(void)   /* a MIDI FX changed: what it held let go (CC 123 on every channel) */
 {
     int s, c;
+    for (s = 0; s < NSLOT; s++)
+        if (SL[s].in) {
+            inst_all_off(SL[s].in);
+            memset(SL[s].gave, 0, sizeof SL[s].gave);
+        }
     for (s = 0; s < NSLOT; s++)
         for (c = 0; SL[s].on && c < 16; c++) {
             const uint8_t m[3] = { (uint8_t)(0xB0 | c), 123, 0 };
@@ -1033,6 +1139,7 @@ static void loop_action(const rfm_move_act_t *a);
 static void loop_proj_sync(void);
 static uint32_t g_takes_ver;             /* .. the takes changed (saved, edited, renamed, deleted): the page lists again */
 static void tl_action(const rfm_move_act_t *a);
+static void inst_act(const rfm_move_act_t *a);
 static void on_action(const rfm1cs_event_t *ev)
 {
     const rfm_move_act_t *a = ev->act;
@@ -1221,14 +1328,17 @@ static void on_action(const rfm1cs_event_t *ev)
     }
     case RFM_MOVE_ACT_ROUTE: {
         int s;
-        for (s = 0; s < NSLOT; s++)
+        for (s = 0; s < NSLOT; s++) {
+            if (SL[s].filt & ~a->filt[s])   /* (an instrument's track routed away: what it plays there let go) */
+                gave_off(s, 1u << SRC_SEQ | ((1u << RFM_MOVE_FX_SLOTS) - 1u) << SRC_FX);
             SL[s].filt = a->filt[s];
+        }
         for (s = 0; s < NSLOT; s++) {   /* (0.6.6) the MIDI routes: a route gone, its notes let go (All Notes Off) */
             const int gone = g_mroute[s] & ~a->mroute[s];
             int t, c;
             for (t = 0; t <= NSLOT; t++) {
                 const int bit = t < NSLOT ? 1 << t : RFM_MOVE_MROUTE_OUT;
-                if (!(gone & bit) || (t < NSLOT && !SL[t].on))
+                if (!(gone & bit) || (t < NSLOT && !slot_has(t)))
                     continue;
                 for (c = 0; c < 16; c++) {
                     const uint8_t m[3] = { (uint8_t)(0xB0 | c), 123, 0 };
@@ -1284,6 +1394,9 @@ static void on_action(const rfm1cs_event_t *ev)
             g_mix_ver++;
         }
         break;
+    case RFM_MOVE_ACT_INST:
+        inst_act(a);
+        break;
     case RFM_MOVE_ACT_FW_LOAD:
     case RFM_MOVE_ACT_FW_UNLOAD:
     case RFM_MOVE_ACT_FW_ACTIVE:
@@ -1298,6 +1411,7 @@ static void on_action(const rfm1cs_event_t *ev)
     case RFM_MOVE_ACT_STATE_UNDO:
         if (g_ndefer < (int)(sizeof g_defer / sizeof g_defer[0])) {
             defer_t *d = &g_defer[g_ndefer++];
+            memset(d, 0, sizeof *d);
             d->a = *a;
             d->a.data = NULL;
             snprintf(d->id, sizeof d->id, "%.*s", a->data ? (int)a->len : 0, a->data ? (const char *)a->data : "");
@@ -1364,7 +1478,7 @@ static void slots_tell(void)
     const char *ids[NSLOT];
     int s;
     for (s = 0; s < NSLOT; s++)
-        ids[s] = SL[s].on ? SL[s].fw.id : "";
+        ids[s] = slot_id(s);
     rfm_move_fw_slots(&S->core, ids);
     g_mix_ver++;
 }
@@ -1389,6 +1503,8 @@ static char *state_json(const fw_t *fw)
 static uint32_t g_snap_us_last, g_snap_us_max, g_restore_us_max;
 static uint32_t g_mem_autosave_ms = MEM_AUTOSAVE_MS;   /* (tests: RFM14_TEST_MEM_MS) */
 static void render_block(uint32_t now);
+static void undo_drop(int s);
+static void states_scan(int s);
 static ms_snap_t *slot_snap(int s)
 {
     slot_t *sl = &SL[s];
@@ -1423,6 +1539,417 @@ static ms_snap_t *slot_snap(int s)
     return m;
 }
 
+/* ------------------------------------------------------------------ instruments (inst.h) --- */
+/* docs/design/INSTRUMENTS-SPEC.md section 9. A Schwung instrument is SL[s].in, with on 0. It comes in (inst_put) from a
+ * result of the storage thread, where it was made, and goes out (inst_out) to it, where it is closed: both on this
+ * thread between two blocks, so no render thread is in it (render_slots gives each its pointer anew for every block).
+ * A result that comes after something else was asked of the slot (pfw_gen; a state's: in_gen) is closed, not put in */
+static long slot_turn(int s, const uint8_t **img);
+static void run_ids_sync(void);
+static st_job_t *inst_job(int kind, int s, const char *id)   /* one that makes an instrument, for what the slot is now */
+{
+    st_job_t *j = st_job_new(kind);
+    j->slot = s;
+    snprintf(j->id, sizeof j->id, "%s", id);
+    j->imod = inst_find(g_ilib, id);
+    j->cpu_mask = C.cpu_mask;
+    j->gen = kind == J_FW_OPEN || kind == J_PFW_OPEN ? SL[s].pfw_gen : SL[s].in_gen;
+    return j;
+}
+static char *inst_json(int s)   /* its .json: whose it is */
+{
+    char *t = malloc(512);
+    if (t)
+        snprintf(t, 512, "{\"id\":\"%s\",\"version\":\"%s\",\"saved\":%ld}\n", slot_id(s), slot_ver(s), (long)time(NULL));
+    return t;
+}
+static void inst_close_job(inst_t *x)   /* one that is not wanted: closed, nothing written */
+{
+    st_job_t *j;
+    if (!x)
+        return;
+    j = st_job_new(J_INST_CLOSE);
+    j->ptr = x;
+    st_post(j);
+}
+
+/* the core's values and locks (RFM_MOVE_ACT_INST). Within the sequencer's advance a frame counts. One parameter's locks
+ * and frees keep the order they were asked in (two tracks' steps in one block come a track at a time): the last one
+ * asked is what stays. A free from outside (a Stop, a mute, a slot switched) is after all that is queued */
+static void inst_act(const rfm_move_act_t *a)
+{
+    const int k = a->param;
+    slot_t *sl;
+    if (a->slot >= NSLOT || !(sl = &SL[a->slot])->in || k >= RFM_MOVE_FX_PARAMS)
+        return;
+    if (a->op == RFM_MOVE_INST_SET)
+        inst_set(sl->in, k, a->value);
+    else if (a->op == RFM_MOVE_INST_FREE && !g_kit_adv) {
+        inst_free(sl->in, k, INST_AFTER);
+        sl->in_lkf[k] = 0;
+    } else {
+        const uint32_t f = g_kit_adv ? a->frame : 0;
+        if (f > sl->in_lkf[k])
+            sl->in_lkf[k] = f;
+        if (a->op == RFM_MOVE_INST_LOCK)
+            inst_lock(sl->in, k, a->value, sl->in_lkf[k]);
+        else if (a->op == RFM_MOVE_INST_FREE)
+            inst_free(sl->in, k, sl->in_lkf[k]);
+    }
+}
+static void inst_slow(int s)   /* what has become too slow for a step (in any of its instances) */
+{
+    const inst_mod_t *m = inst_mod(SL[s].in);
+    int k;
+    for (k = 0; k < m->fx.np && k < RFM_MOVE_FX_PARAMS; k++)
+        if (!SL[s].in_told[k] && __atomic_load_n(&m->slow[k], __ATOMIC_RELAXED)) {
+            SL[s].in_told[k] = 1;
+            rfm_move_inst_nolock(&S->core, s, k);
+        }
+}
+/* a new instance told to the core (once slots_tell has named it): its parameters, its values */
+static void inst_tell(int s)
+{
+    slot_t *sl = &SL[s];
+    const inst_mod_t *m;
+    const uint16_t *v;
+    if (!sl->in)
+        return;
+    m = inst_mod(sl->in);
+    v = inst_vals(sl->in, &sl->in_ver);
+    rfm_move_inst_module(&S->core, s, &m->core, v, m->fx.np);
+    memset(sl->in_told, 0, sizeof sl->in_told);
+    inst_slow(s);
+    rfm1cs_session_redraw(S, now_ms());
+}
+
+/* ---- its sound: taken by a turn of the slot's render thread (inst_turn), written by the storage thread */
+static int inst_clean(int s)   /* nothing changed, played or owed since its last image */
+{
+    const slot_t *sl = &SL[s];
+    return sl->in_owe < 0 && !(sl->pc_proj >= 0 && sl->pc_stale) && inst_changes(sl->in) == sl->in_ch &&
+           inst_inputs(sl->in) == sl->in_in && sl->in_hf && (sl->pc_proj < 0 || sl->in_hp);
+}
+/* the image: its length, 0 busy (its worker has it: ask again), -1 none. Its time: the ring filled ahead first, as for a
+ * snapshot (slot_snap), but not from inside a block or one of the core's actions */
+static long inst_image(int s, const uint8_t **img)
+{
+    inst_t *x = SL[s].in;
+    inst_stats_t st;
+    long n;
+    *img = NULL;
+    if (!x || inst_busy(x))
+        return x ? 0 : -1;
+    if (!g_no_preroll && !g_nest) {
+        uint32_t want;
+        inst_stats(x, &st);
+        want = st.worst_turn_us > 9000u ? st.worst_turn_us + 1000u : 10000u;   /* (us; the first ones are not known) */
+        want = g_lead + (uint32_t)((uint64_t)want * 2u * FW_FS / 1000000u) + FW_BLOCK;
+        if (want > PREROLL_FRAMES)
+            want = PREROLL_FRAMES;
+        while (g_run && mr_ring_count(&g_ring) + FW_BLOCK <= want)
+            render_block(now_ms());
+        if (SL[s].in != x)   /* (a block ran what was asked meanwhile) */
+            return SL[s].in ? 0 : -1;
+    }
+    n = slot_turn(s, img);
+    return n;
+}
+/* img (n > 0; -1: it gave none) as its sound now: to its flash.bin (flash), its project's copy and a copy a project it
+ * left still waits for, each when it is not there already */
+static void inst_put_image(int s, const uint8_t *img, long n, int flash)
+{
+    slot_t *sl = &SL[s];
+    const uint64_t h = n > 0 ? inst_img_hash(img, (size_t)n) : 0;
+    const int moved = inst_changes(sl->in) != sl->in_ch || inst_inputs(sl->in) != sl->in_in;
+    st_job_t *j;
+    char *to[3];
+    int nt = 0;
+    if (sl->in_base && !moved && h) {   /* (the first, of what was loaded: the same sound is there, in its own words) */
+        sl->in_hf = h;
+        if (sl->pc_proj >= 0 && !sl->pc_stale)
+            sl->in_hp = h;
+    }
+    sl->in_base = 0, sl->in_due = 0;
+    sl->in_ch = sl->in_seen_ch = inst_changes(sl->in), sl->in_in = inst_inputs(sl->in);
+    sl->in_ms = now_ms();
+    if (n <= 0) {
+        if (inst_why(sl->in)[0] && sl->in_hf != 1)
+            fprintf(stderr, "engine: slot %d: %s: %s\n", s + 1, slot_id(s), inst_why(sl->in));
+        sl->in_hf = sl->in_hp = 1;   /* (said once) */
+        if (sl->pc_proj >= 0 && sl->pc_stale) {   /* (loaded by hand where another one's copy is: that goes) */
+            j = st_job_new(J_IMAGE_GONE);
+            snprintf(j->id, sizeof j->id, "%s", slot_id(s));
+            pm_copy_path(j->path, sizeof j->path, st_root(), sl->pc_proj, s);
+            st_post(j);
+        }
+        sl->pc_stale = 0, sl->in_owe = -1;
+        return;
+    }
+    j = st_job_new(J_WRITE);
+    to[0] = j->path, to[1] = j->aux_path, to[2] = j->path2;
+    if (flash && h != sl->in_hf) {
+        st_path(to[nt++], ST_PATH, "states/%s/flash.bin", slot_id(s));
+        sl->in_hf = h;
+    }
+    if (sl->pc_proj >= 0 && (sl->pc_stale || h != sl->in_hp)) {   /* (act: an older one's .mem beside it goes) */
+        j->act |= 1 << nt, pm_copy_path(to[nt++], ST_PATH, st_root(), sl->pc_proj, s);
+        sl->in_hp = h, sl->pc_stale = 0;
+    }
+    if (sl->in_owe >= 0 && (S->core.seq.proj_used >> sl->in_owe & 1))
+        j->act |= 1 << nt, pm_copy_path(to[nt++], ST_PATH, st_root(), sl->in_owe, s);
+    sl->in_owe = -1;
+    if (nt && (j->data = malloc((size_t)n))) {
+        memcpy(j->data, img, (size_t)n);
+        j->len = (uint32_t)n;
+        j->text = inst_json(s);
+        st_post(j);
+    } else
+        st_job_free(j);
+}
+/* its sound written where it is behind: now (1 done, 0 its worker has it: as soon as it can, inst_tick), or (now 0) at
+ * the next turn when something moved */
+static int inst_save(int s, int flash, int now)
+{
+    const uint8_t *img;
+    long n;
+    if (!now) {
+        if (!inst_clean(s))
+            SL[s].in_due = 1;
+        return 1;
+    }
+    if ((n = inst_image(s, &img)) == 0) {
+        SL[s].in_due = 1;
+        return 0;
+    }
+    if (SL[s].in)
+        inst_put_image(s, img, n, flash);
+    return 1;
+}
+/* out of the slot, closed on the storage thread, its last sound written first (save): nothing else has it (between two
+ * blocks), and the core has no parameters there */
+static void inst_out(int s, int save)
+{
+    slot_t *sl = &SL[s];
+    st_job_t *j = st_job_new(J_INST_CLOSE);
+    if (save && !inst_clean(s)) {
+        st_path(j->path, sizeof j->path, "states/%s/flash.bin", slot_id(s));
+        if (sl->pc_proj >= 0)
+            pm_copy_path(j->aux_path, sizeof j->aux_path, st_root(), sl->pc_proj, s);
+        if (sl->in_owe >= 0 && (S->core.seq.proj_used >> sl->in_owe & 1))
+            pm_copy_path(j->path2, sizeof j->path2, st_root(), sl->in_owe, s);
+        else if (!sl->pc_stale && sl->in_hf > 1 && (sl->pc_proj < 0 || sl->in_hp == sl->in_hf))
+            j->total = sl->in_hf;   /* (the same image is there already: not written again) */
+        j->text = inst_json(s);
+    }
+    j->ptr = sl->in;
+    sl->in = NULL;
+    rfm_move_inst_module(&S->core, s, NULL, NULL, 0);
+    st_post(j);
+    memset(sl->gave, 0, sizeof sl->gave);
+    sl->in_gen++;
+    sl->in_owe = sl->pc_proj = sl->st_cur = -1;
+    run_ids_sync();
+}
+/* into the slot (empty now), as it was made: flash.bin has its sound, or keeps what it has until this one changes.
+ * proj: whose memory it is, pclean: proj's copy has it */
+static void inst_put(int s, inst_t *x, int proj, int pclean)
+{
+    slot_t *sl = &SL[s];
+    sl->in = x;
+    sl->in_gen++;
+    sl->so[0] = 0, sl->idx = -1, sl->reboot = 0, sl->restored = 0;
+    sl->serial = ++g_serial;
+    sl->level = (uint8_t)rfm_move_fw_level(&S->core, s);
+    sl->pc_proj = proj, sl->pc_stale = !pclean, sl->st_cur = -1;
+    sl->in_owe = -1;
+    sl->in_ch = sl->in_seen_ch = inst_changes(x), sl->in_in = inst_inputs(x);
+    sl->in_hf = sl->in_hp = 0;
+    sl->in_base = sl->in_due = 1;   /* (its first image at once: a copy that is another one's
+                                                         * or an older one is never left) */
+    sl->in_dms = sl->in_ms = sl->in_try = now_ms();
+    sl->in_over = 0, sl->in_ns_mark = 0, sl->cpu_permille = 0;
+    sl->in_mg = g_master < 0 ? 1.0f : (float)g_master * (float)g_master / (1023.0f * 1023.0f);
+    sl->peak = sl->pk_acc = sl->pk_last = 0;
+    memset(sl->in_lkf, 0, sizeof sl->in_lkf);
+    memset(sl->gave, 0, sizeof sl->gave);
+    {
+        inst_stats_t st;
+        inst_stats(x, &st);
+        fprintf(stderr, "engine: slot %d: %s %s (an instrument, made in %u ms)\n", s + 1, slot_name(s), slot_ver(s),
+                st.create_us / 1000u);
+    }
+    pthread_mutex_lock(&g_vmu);   /* (the page: no small screen of the firmware before it) */
+    memset(g_view.mini[s], 0, sizeof g_view.mini[s]);
+    g_view.mini_seq[s]++, g_view.seq++;
+    pthread_mutex_unlock(&g_vmu);
+    sl->mini_writes = 0;
+    run_ids_sync();
+}
+/* its project is left (proj_switch): its sound into that project's copy; its worker has it: as soon as it can, and before
+ * any copy is read here again (pfw_want) */
+static void inst_leave(int s)
+{
+    slot_t *sl = &SL[s];
+    if (sl->pc_proj >= 0 && !(S->core.seq.proj_used >> sl->pc_proj & 1))
+        sl->pc_proj = -1;   /* (deleted while open: its copy would come back without it) */
+    if (!inst_save(s, 1, 1) && sl->in && sl->pc_proj >= 0) {
+        if (sl->in_owe >= 0)   /* (a second one while it is still busy) */
+            inst_out(s, 1);
+        sl->in_owe = sl->in ? sl->pc_proj : -1;
+    }
+    sl->pc_proj = -1;
+    sl->in_gen++;   /* (a state on its way was the other project's) */
+}
+/* each turn of the loop, between blocks: its values to the core, what is slow, its sound saved (2 s after its last
+ * change, 30 s while it is only played, at once when due); a project's instrument on its way: the core told so */
+static void inst_tick(uint32_t now)
+{
+    int s;
+    if (g_inst_flush) {
+        g_inst_flush = 0;
+        rfm_move_project_flush(&S->core);
+    }
+    for (s = 0; s < NSLOT; s++) {
+        slot_t *sl = &SL[s];
+        uint32_t v, ch;
+        const uint16_t *val;
+        if (sl->pfw_opening && now - sl->pfw_said >= 1000u && now - sl->pfw_t0 < 120000u) {
+            sl->pfw_said = now;   /* (a first load tries the module out: up to half a minute) */
+            rfm_move_proj_fw(&S->core, s, 10);
+        }
+        if (!sl->in)
+            continue;
+        val = inst_vals(sl->in, &v);
+        if (v != sl->in_ver) {
+            sl->in_ver = v;
+            if (rfm_move_inst_values(&S->core, s, val, inst_mod(sl->in)->fx.np))
+                rfm1cs_session_redraw(S, now);
+        }
+        inst_slow(s);
+        ch = inst_changes(sl->in);
+        if (ch != sl->in_seen_ch)
+            sl->in_seen_ch = ch, sl->in_dms = now;
+        if ((int32_t)(now - sl->in_try) >= 0 &&
+            (sl->in_due || (ch != sl->in_ch && now - sl->in_dms >= AUTOSAVE_MS) ||
+             (inst_inputs(sl->in) != sl->in_in && now - sl->in_ms >= g_mem_autosave_ms))) {
+            const int moved = !sl->in_base || ch != sl->in_ch || inst_inputs(sl->in) != sl->in_in;
+            sl->in_try = now + 20u;
+            inst_save(s, moved, 1);
+        }
+    }
+}
+
+/* ---- its States (the STATE_* actions): as a firmware's, with its image. 1 done, 0 its worker has it: asked again */
+static void inst_note(int s, const char *what)   /* said on the Move; the states as they are */
+{
+    fprintf(stderr, "engine: slot %d: %s: %s\n", s + 1, slot_id(s), what);
+    rfm_move_popup(&S->core, what);
+    rfm1cs_session_redraw(S, now_ms());
+    states_scan(s);
+}
+static int inst_undo_keep(int s)
+{
+    slot_t *sl = &SL[s];
+    const uint8_t *img;
+    const long n = inst_image(s, &img);
+    if (n == 0 || !sl->in)
+        return n != 0;
+    undo_drop(s);
+    if (n > 0 && (sl->undo = malloc((size_t)n))) {
+        memcpy(sl->undo, img, (size_t)n);
+        sl->undo_n = (uint32_t)n, sl->undo_k = -1;
+        snprintf(sl->undo_id, sizeof sl->undo_id, "%s", slot_id(s));
+    }
+    inst_put_image(s, img, n, 0);
+    return 1;
+}
+static int inst_state(int s, const rfm_move_act_t *a)
+{
+    slot_t *sl = &SL[s];
+    const int k = a->index, lib = k >= 1 && k < RFM_MOVE_FW_STATES;
+    const uint8_t *img = NULL;
+    long n = 0;
+    st_job_t *j;
+    switch (a->kind) {
+    case RFM_MOVE_ACT_STATE_SAVE:
+    case RFM_MOVE_ACT_STATE_COPY:
+    case RFM_MOVE_ACT_STATE_DELETE:
+        if (!lib && (a->kind != RFM_MOVE_ACT_STATE_COPY || k))
+            return 1;
+        if (a->kind == RFM_MOVE_ACT_STATE_SAVE || !k) {
+            if ((n = inst_image(s, &img)) == 0)
+                return 0;
+            if (n < 0 || !sl->in) {
+                if (sl->in)
+                    inst_note(s, "Not saved");
+                return 1;
+            }
+            inst_put_image(s, img, n, 0);   /* (the project's copy gets it too when it is behind) */
+        }
+        j = st_job_new(a->kind == RFM_MOVE_ACT_STATE_SAVE ? J_STATE_SAVE
+                       : a->kind == RFM_MOVE_ACT_STATE_COPY ? J_STATE_COPY : J_STATE_DELETE);
+        j->slot = s, j->index = k;
+        snprintf(j->id, sizeof j->id, "%s", slot_id(s));
+        if (n > 0) {
+            if (!(j->data = malloc((size_t)n))) {
+                st_job_free(j);
+                return 1;
+            }
+            memcpy(j->data, img, (size_t)n);
+            j->len = (uint32_t)n;
+        }
+        if (a->kind == RFM_MOVE_ACT_STATE_SAVE)
+            j->text = inst_json(s);
+        st_post(j);
+        return 1;
+    case RFM_MOVE_ACT_STATE_PASTE:
+        if (k >= RFM_MOVE_FW_STATES || (!k && !inst_undo_keep(s)))
+            return k >= RFM_MOVE_FW_STATES;
+        if (!sl->in)
+            return 1;
+        j = inst_job(J_STATE_PASTE, s, slot_id(s));
+        j->index = k, j->value = k == 0;
+        j->text = inst_json(s);
+        st_post(j);
+        return 1;
+    case RFM_MOVE_ACT_STATE_NEW:
+        if (lib) {   /* (a library pad reset: a new instance's sound, made and closed there) */
+            j = inst_job(J_STATE_SAVE, s, slot_id(s));
+            j->index = k, j->act = 1;
+            j->text = inst_json(s);
+            st_post(j);
+            return 1;
+        }
+        /* fall through */
+    case RFM_MOVE_ACT_STATE_LOAD:
+        if (a->kind == RFM_MOVE_ACT_STATE_LOAD && !lib)
+            return 1;
+        if (!inst_undo_keep(s))
+            return 0;
+        if (!sl->in)
+            return 1;
+        j = inst_job(J_STATE_LOAD, s, slot_id(s));
+        j->index = a->kind == RFM_MOVE_ACT_STATE_LOAD ? k : -1;
+        j->act = a->kind == RFM_MOVE_ACT_STATE_LOAD ? STA_LOAD : STA_NEW;
+        st_post(j);
+        return 1;
+    case RFM_MOVE_ACT_STATE_UNDO:
+        if (sl->in_owe >= 0)   /* (a project it left still waits for what is here now) */
+            return 0;
+        if (sl->undo && !strcmp(sl->undo_id, slot_id(s))) {
+            j = inst_job(J_STATE_LOAD, s, slot_id(s));
+            j->act = STA_UNDO, j->index = j->value = -1;
+            j->data = sl->undo, j->len = sl->undo_n;
+            sl->undo = NULL, sl->undo_n = 0;
+            st_post(j);
+        }
+        return 1;
+    default:
+        return 1;
+    }
+}
+
 /* the firmware's memory now (sync: first what it would save lazily): to states/<id>/flash.bin (flash), and (rfm1cs
  * 0.13.0) to the copy of the project it belongs to and to its active state, each only when behind it (1 MB files are
  * not written again unchanged), or (mem) whatever its flash says; those two always with its working memory (README
@@ -1440,6 +1967,10 @@ static void slot_write(int s, int sync, int flash, int mem, ms_snap_t **keep)
     ms_snap_t *snap = NULL;
     if (keep)
         *keep = NULL;
+    if (sl->in) {   /* (an instrument: its sound as it is, or at its next turn) */
+        inst_save(s, flash, sync || mem);
+        return;
+    }
     if (!sl->on || (fw->dead && !fw->halted))
         return;
     if (sync && !fw->dead)
@@ -1549,6 +2080,10 @@ static void proj_switch(int p)
     if (p == g_proj_open)
         return;
     for (s = 0; s < NSLOT; s++) {
+        if (SL[s].in) {
+            inst_leave(s);
+            continue;
+        }
         /* (rfm1cs 0.14.0) not into a project that is no longer stored (deleted while open, as the Undo of a new random
          * project deletes it before the previous one loads): its copies would come back without it */
         if (SL[s].on && SL[s].pc_proj >= 0 && (S->core.seq.proj_used >> SL[s].pc_proj & 1))
@@ -1575,7 +2110,7 @@ static void proj_adopt(int p)
     int s;
     g_proj_open = p;
     for (s = 0; s < NSLOT; s++)
-        if (SL[s].on)
+        if (slot_has(s))
             SL[s].pc_proj = p, SL[s].pc_stale = 1;
 }
 
@@ -1776,8 +2311,14 @@ static void slot_unload(int s, int save)
 {
     fw_inst_t *pre;
     int i;
+    if (SL[s].in) {
+        inst_out(s, save);
+        return;
+    }
     if (!SL[s].on)
         return;
+    for (i = 0; i < NSLOT; i++)   /* (what it plays on an instrument through a MIDI route: nothing will end it) */
+        gave_off(i, 1u << (SRC_OUT + s));
     tk_clear(s);   /* (its takeover closed first: the firmware gets its releases and rfm1_tk_state(0) queued) */
     ep_clear(s);   /* (ep1: its engine page gone) */
     if (save) {   /* (no rendering ahead for its snapshot: a block would read its takeover's record again) */
@@ -1820,7 +2361,7 @@ static const char *fw_name(const char *id)
 static void say_slot(int kind, const char *before, int s)
 {
     ann_say(kind, "%s%sSlot %d, %s", before ? before : "", before ? ", " : "", s + 1,
-            SL[s].on ? fw_name(SL[s].fw.id) : "empty");
+            slot_has(s) ? fw_name(slot_id(s)) : "empty");
 }
 
 /* What the Move's screen shows, told from the core's public state (rfm1cs-abletonmove 0.5.9 has no words of its own
@@ -2000,6 +2541,14 @@ static void active_changed(void)
         memset(g_lcd_host, 0, sizeof g_lcd_host);
         rfm1cs_session_panel(S, dark, 0);
         rfm1cs_session_frame(S, now_ms(), g_lcd_host);
+    }
+    if (SL[g_active].in) {   /* (the page: nothing of the firmware before it) */
+        pthread_mutex_lock(&g_vmu);
+        memset(g_view.lcd, 0, sizeof g_view.lcd);
+        memset(g_view.leds, 0, sizeof g_view.leds);
+        g_view.play_green = 0;
+        g_view.lcd_seq++, g_view.seq++;
+        pthread_mutex_unlock(&g_vmu);
     }
     view_info();
 }
@@ -2261,11 +2810,11 @@ static void slot_load_now(int s, const char *id)
 static void states_scan(int s)
 {
     st_job_t *j;
-    if (!SL[s].on)
+    if (!slot_has(s))
         return;
     j = st_job_new(J_STATE_SCAN);
     j->slot = s;
-    snprintf(j->id, sizeof j->id, "%s", SL[s].fw.id);
+    snprintf(j->id, sizeof j->id, "%s", slot_id(s));
     st_post(j);
 }
 
@@ -2290,11 +2839,13 @@ static void pfw_want(int s, int p, const char *id)
     if (p < 0 || p >= RFM_MOVE_PROJECTS)
         return;
     proj_switch(p);
-    sl->pfw_gen++;
-    if (sl->on && sl->pc_proj == p && (!id[0] || strcmp(sl->fw.id, id)))
+    sl->pfw_gen++, sl->pfw_opening = 0, sl->in_want[0] = 0;
+    if (slot_has(s) && sl->pc_proj == p && (!id[0] || strcmp(slot_id(s), id)))
         sl->pc_proj = -1;   /* (the open project's slot made anew, as after a cut of it: what goes is not its now) */
+    if (sl->in && sl->in_owe >= 0)   /* (what a project left still waits for: written before a copy is read) */
+        inst_out(s, 1);
     if (!id[0]) {   /* (nothing to answer for "") */
-        if (sl->on) {
+        if (slot_has(s)) {
             undo_drop(s);
             slot_unload(s, 1);
             slots_tell();
@@ -2303,15 +2854,24 @@ static void pfw_want(int s, int p, const char *id)
         }
         return;
     }
-    if (sl->on && !strcmp(sl->fw.id, id) && sl->pc_proj == p) {   /* (this project's memory already) */
+    if (slot_is(s, id) && sl->pc_proj == p) {   /* (this project's memory already) */
         rfm_move_proj_fw(&S->core, s, RFM_MOVE_PFW_READY);
         slots_tell();
         rfm_move_fw_state_cur(&S->core, s, sl->st_cur);
         return;
     }
+    if (inst_id(id) && inst_find(g_ilib, id)) {
+        j = inst_job(J_PFW_OPEN, s, id);
+        j->index = p, j->value = (int)sl->pfw_gen;
+        pm_copy_path(j->aux_path, sizeof j->aux_path, st_root(), p, s);   /* (none: as the module starts) */
+        st_post(j);
+        sl->pfw_opening = 1, sl->pfw_t0 = sl->pfw_said = now_ms();
+        rfm_move_proj_fw(&S->core, s, 10);
+        return;
+    }
     if ((i = catalog_find(id)) < 0) {
         fprintf(stderr, "engine: project %d: %s is not installed (slot %d left empty)\n", p + 1, id, s + 1);
-        if (sl->on) {
+        if (slot_has(s)) {
             undo_drop(s);
             slot_unload(s, 1);
             if (s == g_active)
@@ -2391,23 +2951,23 @@ static void store_synced(int id)
         case ENG_ST_SAVE:
         case ENG_ST_IMPORT:
             if (k == 0)   /* (rfm1cs 0.14.0) the page's file into the project's sound */
-                snprintf(ok, sizeof ok, "%s", SL[s].on ? "The project's sound replaced and loaded" : "");
+                snprintf(ok, sizeof ok, "%s", slot_has(s) ? "The project's sound replaced and loaded" : "");
             else if (!(m->fw.st_used[s] >> k & 1))
                 snprintf(why, sizeof why, "state %d was not written", k + 1);
-            if (k == 0 && !SL[s].on)
+            if (k == 0 && !slot_has(s))
                 snprintf(why, sizeof why, "the firmware did not start again");
             if (k > 0)
                 snprintf(ok, sizeof ok, "State %d saved", k + 1);
             break;
         case ENG_ST_LOAD:
-            if (!SL[s].on)
+            if (!slot_has(s))
                 snprintf(why, sizeof why, "state %d did not load", k + 1);
             snprintf(ok, sizeof ok, "State %d loaded into the project", k + 1);
             break;
         case ENG_ST_RESET:
             if (k > 0 && !(m->fw.st_used[s] >> k & 1))
                 snprintf(why, sizeof why, "state %d was not written", k + 1);
-            else if (k == 0 && !SL[s].on)
+            else if (k == 0 && !slot_has(s))
                 snprintf(why, sizeof why, "the firmware did not start again");
             if (k == 0)
                 snprintf(ok, sizeof ok, "The project's sound reset to default");
@@ -2451,7 +3011,7 @@ static void do_deferred(void)
 {
     static int busy;   /* (an action that renders ahead (slot_snap) runs render_block, which comes back here: the
                         * actions it adds are this loop's, after the one under way) */
-    int k;
+    int k, kept = 0, wait = 0;
     if (busy || g_booting)   /* (a start under way, blocks rendered meanwhile: no load, unload, state or project's
                               * firmware may touch a slot; they are kept, for the loop's next turn) */
         return;
@@ -2460,10 +3020,70 @@ static void do_deferred(void)
         const rfm_move_act_t *a = &g_defer[k].a;
         const char *id = g_defer[k].id;
         const int s = a->slot < NSLOT ? a->slot : 0;
+        const int state = a->kind == RFM_MOVE_ACT_STATE_SAVE || a->kind == RFM_MOVE_ACT_STATE_LOAD ||
+                          a->kind == RFM_MOVE_ACT_STATE_DELETE || a->kind == RFM_MOVE_ACT_STATE_COPY ||
+                          a->kind == RFM_MOVE_ACT_STATE_PASTE || a->kind == RFM_MOVE_ACT_STATE_NEW ||
+                          a->kind == RFM_MOVE_ACT_STATE_UNDO;
+        if ((wait >> s & 1) && a->kind != RFM_MOVE_ACT_FW_ACTIVE && a->kind != RFM_MOVE_ACT_FW_DOWNLOAD) {
+            g_defer[kept++] = g_defer[k];   /* (after one of this slot's that waits) */
+            continue;
+        }
+        if (SL[s].in && state) {
+            const int done = inst_state(s, a);
+            defer_t *d = &g_defer[k];
+            if (!done && (!d->t0 || now_ms() - d->t0 < 3000u)) {   /* (its worker makes a slow change: after it) */
+                if (!d->t0)
+                    d->t0 = now_ms() | 1u;
+                wait |= 1 << s;
+                g_defer[kept++] = *d;
+            } else if (!done)
+                inst_note(s, "Busy");
+            continue;
+        }
         switch (a->kind) {
+        case ACT_INST_BUSY:
+            if (SL[s].in && SL[s].serial == g_defer[k].ser) {
+                char gone[RFM_MOVE_FW_ID_MAX];
+                snprintf(gone, sizeof gone, "%s", slot_id(s));
+                ann_say(ANN_EVENT, "%s: too busy", fw_name(gone));
+                undo_drop(s);
+                rfm_move_inst_refused(&S->core, s, "Too busy");   /* (the open project keeps its id ..) */
+                slot_unload(s, 1);                                /* (.. and its sound) */
+                slots_tell();
+                load_failed(gone);
+                if (s == g_active)
+                    active_changed();
+                rfm1cs_session_redraw(S, now_ms());
+            }
+            break;
         case RFM_MOVE_ACT_FW_LOAD: {
             const int i = catalog_find(id);
             SL[s].pfw_gen++;   /* (a project's load of this slot under way: this one wins) */
+            SL[s].pfw_opening = 0, SL[s].in_want[0] = 0;
+            if (inst_id(id) && inst_find(g_ilib, id)) {
+                int o;
+                if (slot_is(s, id)) {   /* (there already) */
+                    rfm_move_fw_progress(&S->core, id, 100);
+                    slots_tell();
+                    if (g_activate == s) {
+                        g_activate = -1;
+                        page_edit(ENG_OP_ACTIVE, s, 0);
+                    }
+                    break;
+                }
+                rfm_move_fw_progress(&S->core, id, 10);
+                ann_say(ANN_EVENT, "Loading %s", fw_name(id));
+                for (o = 0; o < NSLOT; o++)   /* (its sound in another slot first, as a firmware's) */
+                    if (slot_is(o, id))
+                        slot_save(o, 1);
+                {
+                    st_job_t *j = inst_job(J_FW_OPEN, s, id);
+                    st_path(j->aux_path, sizeof j->aux_path, "states/%s/flash.bin", id);
+                    st_post(j);
+                }
+                snprintf(SL[s].in_want, sizeof SL[s].in_want, "%s", id);
+                break;
+            }
             if (i < 0) {
                 rfm_move_fw_progress(&S->core, id, RFM_MOVE_FW_FAILED);
                 load_failed(id);
@@ -2501,6 +3121,7 @@ static void do_deferred(void)
         }
         case RFM_MOVE_ACT_FW_UNLOAD:
             SL[s].pfw_gen++;
+            SL[s].pfw_opening = 0, SL[s].in_want[0] = 0;
             undo_drop(s);
             slot_unload(s, 1);
             slots_tell();
@@ -2657,8 +3278,146 @@ static void do_deferred(void)
             break;
         }
     }
-    g_ndefer = 0;
+    g_ndefer = kept;
     busy = 0;
+}
+
+/* a hand load took an instrument in or out: the open project's copy of the slot now, then the project itself, so a
+ * power cut can hardly come between an id and a copy of another one's */
+static void inst_changed(int s)
+{
+    if (SL[s].in)
+        inst_save(s, 0, 1);
+    else
+        slot_write(s, 0, 0, 0, NULL);
+    g_inst_flush = 1;   /* (once the core has seen its slots: inst_tick) */
+}
+/* ---- an instrument made by the storage thread (any job with imod set): into its slot, or closed */
+static void inst_enter(int s, st_job_t *j, int save, int proj, int pclean)
+{
+    slot_unload(s, save);
+    inst_put(s, j->ptr, proj, pclean);
+    j->ptr = NULL;
+    slots_tell();
+    inst_tell(s);
+}
+static void inst_opened(st_job_t *j)
+{
+    const int s = j->slot >= 0 && j->slot < NSLOT ? j->slot : 0;
+    slot_t *sl = &SL[s];
+    if (j->ptr && sl->on)   /* (a firmware's memory is saved as it goes: the ring filled first, as before a start; its
+                             * blocks may run what was asked meanwhile, so before the checks: nothing renders after) */
+        preroll();
+    if (j->kind == J_FW_OPEN) {
+        if (j->gen != sl->pfw_gen) {   /* (another load, an unload or a project since) */
+            int o, again = 0;
+            for (o = 0; o < NSLOT; o++)
+                again |= !strcmp(SL[o].in_want, j->id);
+            if (!again)
+                rfm_move_fw_progress(&S->core, j->id, RFM_MOVE_FW_FAILED);   /* (the core waits for this id still) */
+            return;
+        }
+        sl->in_want[0] = 0;
+        if (!j->ptr) {
+            fprintf(stderr, "engine: %s: %s\n", j->id, j->err);
+            ann_say(ANN_EVENT, "%s did not load", fw_name(j->id));
+            rfm_move_fw_progress(&S->core, j->id, RFM_MOVE_FW_FAILED);
+            load_failed(j->id);
+            return;
+        }
+        undo_drop(s);
+        inst_enter(s, j, 1, g_proj_open, 0);
+        rfm_move_fw_state_cur(&S->core, s, -1);
+        rfm_move_fw_progress(&S->core, j->id, 100);
+        ann_say(ANN_EVENT, "%s loaded, slot %d", fw_name(j->id), s + 1);
+        states_scan(s);
+        if (g_activate == s) {
+            g_activate = -1;
+            page_edit(ENG_OP_ACTIVE, s, 0);
+        }
+        if (s == g_active)
+            active_changed();
+        view_info();
+        inst_changed(s);
+        return;
+    }
+    if (j->kind == J_PFW_OPEN) {
+        if (j->value != (int)sl->pfw_gen || j->index != g_proj_open)
+            return;
+        sl->pfw_opening = 0;
+        undo_drop(s);
+        if (!j->ptr) {   /* (the slot empty, its id and what is stored stay) */
+            fprintf(stderr, "engine: project %d: slot %d: %s did not load%s%s\n", j->index + 1, s + 1, j->id,
+                    j->err[0] ? ": " : "", j->err);
+            slot_unload(s, 1);
+            rfm_move_proj_fw(&S->core, s, RFM_MOVE_PFW_FAILED);
+            slots_tell();
+            load_failed(j->id);
+        } else {
+            inst_enter(s, j, 1, j->index, j->ok == 2);
+            fprintf(stderr, "engine: project %d: slot %d: %s with %s%s%s\n", j->index + 1, s + 1, j->id,
+                    j->ok == 2 ? "the project's sound" : "a fresh sound", j->memwhy[0] ? ": " : "", j->memwhy);
+            rfm_move_proj_fw(&S->core, s, RFM_MOVE_PFW_READY);
+            rfm_move_fw_state_cur(&S->core, s, -1);
+            states_scan(s);
+        }
+        if (s == g_active)
+            active_changed();
+        view_info();
+        return;
+    }
+    /* a state: a new instance of what is there, with that sound */
+    {
+        const int mine = sl->in && !strcmp(slot_id(s), j->id), undo = j->kind == J_STATE_LOAD && j->act == STA_UNDO;
+        if (mine && j->kind != J_STATE_LOAD)
+            rfm_move_fw_states(&S->core, s, j->used);
+        if (j->kind == J_STATE_SAVE) {
+            fprintf(stderr, "engine: %s: state %d %s\n", j->id, j->index + 1, j->err[0] ? j->err : "reset (a new instance's)");
+            if (mine && j->err[0])
+                rfm_move_popup(&S->core, "Not saved");
+            else if (mine)
+                ann_say(ANN_EVENT, "State %d reset", j->index + 1);
+            return;
+        }
+        if (j->kind != J_STATE_LOAD && !j->value) {
+            if (j->err[0])
+                fprintf(stderr, "engine: %s: state %d: %s\n", j->id, j->index + 1, j->err);
+            return;
+        }
+        if (!mine || j->gen != sl->in_gen)   /* (another one there, or another project's now) */
+            return;
+        if (!j->ptr) {
+            if (undo && j->data && !sl->undo) {   /* (kept: it can be tried again) */
+                sl->undo = j->data, sl->undo_n = j->len;
+                snprintf(sl->undo_id, sizeof sl->undo_id, "%s", j->id);
+                j->data = NULL, j->len = 0;
+            }
+            if (j->err[0] || undo || j->kind == J_STATE_LOAD)
+                inst_note(s, "Not loaded");
+            if (j->err[0])
+                fprintf(stderr, "engine: %s: %s\n", j->id, j->err);
+            return;
+        }
+        {
+            const uint32_t gen = sl->in_gen;
+            inst_enter(s, j, 0, sl->pc_proj, 0);   /* (what it held was written before the job, the undo is kept) */
+            sl->in_gen = gen;                /* (the next state asked for meanwhile is for this slot too) */
+            sl->in_base = 0;                 /* (another sound than the files': written at once) */
+            fprintf(stderr, "engine: slot %d: %s: %s%s%s\n", s + 1, j->id,
+                    undo ? "the undo" : j->kind == J_STATE_LOAD && j->act == STA_NEW ? "new" : "a stored sound",
+                    j->memwhy[0] ? ": " : "", j->memwhy);
+            if (undo)
+                ann_say(ANN_EVENT, "Undo");
+            else if (j->kind == J_STATE_LOAD && j->act == STA_NEW)
+                ann_say(ANN_EVENT, "New state");
+            else if (j->kind == J_STATE_LOAD)
+                ann_say(ANN_EVENT, "State %d loaded", j->index + 1);
+            else
+                ann_say(ANN_EVENT, "Pasted into the project");
+            if (s == g_active)
+                active_changed();
+        }
+    }
 }
 
 static void do_results(void)
@@ -2667,12 +3426,22 @@ static void do_results(void)
     int n = 0;
     while (n++ < 16 && (j = st_take())) {
         const int s = j->slot >= 0 && j->slot < NSLOT ? j->slot : 0;
+        if (j->imod) {   /* (an instrument made, or not) */
+            inst_opened(j);
+            inst_close_job(j->ptr);   /* (not put in) */
+            if (j->req && j->err[0])
+                store_failed(j->req, j->err);
+            st_job_free(j);
+            do_deferred();
+            continue;
+        }
         switch (j->kind) {
         case J_FW_OPEN: {
             /* (a halted firmware powered on again keeps whose memory it was and its active state; a firmware loaded
              * by hand belongs to the open project, no state active) */
             const int again = SL[s].on && SL[s].reboot && !strcmp(SL[s].fw.id, j->id);
             const int pp = again ? SL[s].pc_proj : g_proj_open, sk = again ? SL[s].st_cur : -1;
+            const int was_in = SL[s].in != NULL;
             if (!again)
                 undo_drop(s);
             if (!j->ptr) {
@@ -2704,6 +3473,8 @@ static void do_results(void)
             if (s == g_active)
                 active_changed();
             view_info();
+            if (was_in)
+                inst_changed(s);
             break;
         }
         case J_STATE_SAVE:
@@ -2711,12 +3482,13 @@ static void do_results(void)
                 fprintf(stderr, "engine: %s: state %d reset to default (a fresh flash)\n", j->id, j->index + 1);
             else
                 fprintf(stderr, "engine: %s: state %d saved, %s\n", j->id, j->index + 1,
-                        j->ok ? "with its working memory" : "its flash only (no working memory for this module)");
+                        inst_id(j->id) ? "its sound" : j->ok ? "with its working memory"
+                        : "its flash only (no working memory for this module)");
             /* fall through */
         case J_STATE_DELETE:
         case J_STATE_SCAN:
         case J_STATE_COPY:
-            if (SL[s].on && !strcmp(SL[s].fw.id, j->id))
+            if (slot_is(s, j->id))
                 rfm_move_fw_states(&S->core, s, j->used);
             if ((j->kind == J_STATE_SAVE && j->act != 1) || j->kind == J_STATE_DELETE)
                 ann_say(ANN_EVENT, "State %d %s", j->index + 1, j->kind == J_STATE_SAVE ? "saved" : "deleted");
@@ -2868,10 +3640,10 @@ static void do_results(void)
             fx_opened(j);
             break;
         case R_PROJECT_LOADED: {
-            const int nd = g_ndefer;
-            int k, asked = 0;
+            int k, asked = 0, nd;
             fx_state_take(j->text);   /* (before the core's fx_sync loads its modules) */
             proj_switch(j->index);    /* (rfm1cs 0.13.0: the outgoing project's firmware copies first) */
+            nd = g_ndefer;            /* (after it: its blocks may have done actions that waited) */
             if (rfm1cs_session_project_answer(S, now_ms(), j->index, j->data, j->len) < 0)
                 rfm1cs_session_project_answer(S, now_ms(), j->index, NULL, 0);
             for (k = nd; k < g_ndefer; k++)
@@ -2922,7 +3694,7 @@ static void run_ids_sync(void)
     int s;
     pthread_mutex_lock(&g_vmu);
     for (s = 0; s < NSLOT; s++)
-        snprintf(g_run_ids[s], sizeof g_run_ids[s], "%s", SL[s].on ? SL[s].fw.id : ""), g_run_proj[s] = SL[s].on ? SL[s].pc_proj : -1;
+        snprintf(g_run_ids[s], sizeof g_run_ids[s], "%s", slot_id(s)), g_run_proj[s] = slot_has(s) ? SL[s].pc_proj : -1;
     pthread_mutex_unlock(&g_vmu);
     rec_labels();   /* (a firmware loaded or gone: the recorder's names for its takes) */
 }
@@ -2960,6 +3732,12 @@ static void view_info(void)
             const int i = SL[s].idx;
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, "%s{\"id\":\"%s\",\"name\":\"%s\",\"version\":\"%s\",\"license\":\"%s\"}",
                           s ? "," : "", SL[s].fw.id, SL[s].fw.name, SL[s].fw.version, i >= 0 ? g_fws[i].license : "");
+        } else if (SL[s].in) {   /* (inst 1: no panel; the active slot's: no buttons, encoders or keymap below) */
+            char nm[100], vr[60];
+            mj_escape(slot_name(s), nm, sizeof nm);
+            mj_escape(slot_ver(s), vr, sizeof vr);
+            n += snprintf(tmp + n, sizeof tmp - (size_t)n, "%s{\"id\":\"%s\",\"name\":\"%s\",\"version\":\"%s\","
+                          "\"license\":\"\",\"inst\":1}", s ? "," : "", slot_id(s), nm, vr);
         } else
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, "%snull", s ? "," : "");
     }
@@ -3064,11 +3842,12 @@ static void mix_json(void)
     for (s = 0; s < NSLOT; s++) {
         const slot_t *sl = &SL[s];
         const uint8_t *c = PAL[slot_color(s)];
-        PUT("%s{\"on\":%d", s ? "," : "", sl->on);
-        if (sl->on) {
-            mj_escape(sl->fw.name, esc[0], sizeof esc[0]);
-            PUT(",\"id\":\"%s\",\"name\":\"%s\",\"version\":\"%s\",\"cpu\":%.1f,\"notes\":%u", sl->fw.id, esc[0],
-                sl->fw.version, sl->cpu_permille / 10.0, sl->notes);
+        PUT("%s{\"on\":%d", s ? "," : "", slot_has(s));
+        if (slot_has(s)) {
+            mj_escape(slot_name(s), esc[0], sizeof esc[0]);
+            mj_escape(slot_ver(s), esc[1], sizeof esc[1]);
+            PUT(",\"id\":\"%s\",\"name\":\"%s\",\"version\":\"%s\",\"cpu\":%.1f,\"notes\":%u%s", slot_id(s), esc[0],
+                esc[1], sl->cpu_permille / 10.0, sl->notes, sl->in ? ",\"inst\":1" : "");
         }
         PUT(",\"color\":\"#%02x%02x%02x\",\"level\":%d,\"pan\":%d,\"sends\":[%d,%d,%d],\"filt\":%u}", c[0], c[1], c[2],
             S->core.fw.level[s], x->pan[s], x->send[s][0], x->send[s][1], x->send[s][2], x->ffilt[s]);
@@ -3149,7 +3928,7 @@ static void view_live(uint32_t now)
         uint8_t m[7];
         last_meter = now;
         for (s = 0; s < 3; s++) {
-            m[s] = meter(SL[s].on ? SL[s].peak : 0), SL[s].peak = 0;
+            m[s] = meter(slot_has(s) ? SL[s].peak : 0), SL[s].peak = 0;
             m[3 + s] = meter(FX[RFM_MOVE_FX_AUDIO][s].peak), FX[RFM_MOVE_FX_AUDIO][s].peak = 0;
         }
         m[6] = meter(g_peak_win), g_peak_win = 0;
@@ -3214,7 +3993,7 @@ static void page_edit(int op, int a, int b)
     rfm_move_t *m = &S->core;
     switch (op) {
     case ENG_OP_ACTIVE:
-        if (a < 0 || a >= NSLOT || !SL[a].on || a == m->fw.active)
+        if (a < 0 || a >= NSLOT || !slot_has(a) || a == m->fw.active)
             return;
         rfm_move_fw_set_active(m, a);
 #ifdef RFM_MOVE_HAS_SPEECH   /* (the page's switch: the core draws no popup for it, so it says nothing; without
@@ -3224,7 +4003,7 @@ static void page_edit(int op, int a, int b)
         break;
     case ENG_OP_UNLOAD: {
         rfm_move_act_t act;
-        if (a < 0 || a >= NSLOT || !SL[a].on)
+        if (a < 0 || a >= NSLOT || !slot_has(a))
             return;
         memset(&act, 0, sizeof act);
         act.kind = RFM_MOVE_ACT_FW_UNLOAD, act.index = act.slot = (uint8_t)a;
@@ -3366,10 +4145,12 @@ static void store_defer(int kind, int s, int k)
     defer_t *d;
     if (g_ndefer >= (int)(sizeof g_defer / sizeof g_defer[0]))
         do_deferred();
+    if (g_ndefer >= (int)(sizeof g_defer / sizeof g_defer[0]))
+        return;
     d = &g_defer[g_ndefer++];
     memset(d, 0, sizeof *d);
     d->a.kind = (uint8_t)kind, d->a.slot = (uint8_t)s, d->a.index = (uint8_t)k;
-    snprintf(d->id, sizeof d->id, "%s", SL[s].fw.id);
+    snprintf(d->id, sizeof d->id, "%s", slot_id(s));
     do_deferred();   /* (its job posted now: the request's J_SYNC goes after it) */
 }
 static void store_run(const eng_store_t *r, int id)
@@ -3379,6 +4160,7 @@ static void store_run(const eng_store_t *r, int id)
     char why[200] = "";
     st_job_t *j;
     spend_t *p = NULL;
+    const uint8_t *img = NULL;
     int i, xflags = 0;   /* (ENG_STF_LOAD: a reset of the active state, checked as a load when back) */
     for (i = 0; i < (int)(sizeof g_spend / sizeof g_spend[0]) && !p; i++)
         if (!g_spend[i].id)
@@ -3390,10 +4172,14 @@ static void store_run(const eng_store_t *r, int id)
     else if (ENG_ST_STATE(r->op)) {
         /* (rfm1cs 0.14.0, the owner's 2026-11-24) k 0 is the open project's own sound (pad 1), 1..31 the library */
         const int used = s >= 0 && s < NSLOT && k > 0 ? (int)(m->fw.st_used[s] >> k & 1) : 0;
-        if (s < 0 || s >= NSLOT || !SL[s].on)
+        if (s < 0 || s >= NSLOT || !slot_has(s))
             snprintf(why, sizeof why, "slot %d is empty", s + 1);
-        else if (strcmp(SL[s].fw.id, r->id))
-            snprintf(why, sizeof why, "slot %d runs %s now", s + 1, SL[s].fw.name);
+        else if (strcmp(slot_id(s), r->id))
+            snprintf(why, sizeof why, "slot %d runs %s now", s + 1, slot_name(s));
+        else if (SL[s].in && r->op != ENG_ST_DELETE && inst_image(s, &img) == 0)   /* (what is asked needs its sound) */
+            snprintf(why, sizeof why, "%s is busy: try again in a moment", slot_name(s));
+        else if (SL[s].in && r->op == ENG_ST_SAVE && k > 0 && !img)
+            snprintf(why, sizeof why, "%s has no sound to save", slot_name(s));
         else if (rfm_move_proj_fw_loading(m))
             snprintf(why, sizeof why, "a project is loading on the Move: try again in a moment");
         else if (k == 0 && (r->op == ENG_ST_SAVE || r->op == ENG_ST_LOAD || r->op == ENG_ST_DELETE))
@@ -3421,7 +4207,7 @@ static void store_run(const eng_store_t *r, int id)
             else {   /* (as Delete + its pad, but the Move's state buffer left as it is: the page asked, not a cut) */
                 j = st_job_new(J_STATE_DELETE);
                 j->slot = s, j->index = k, j->value = 1;
-                snprintf(j->id, sizeof j->id, "%s", SL[s].fw.id);
+                snprintf(j->id, sizeof j->id, "%s", slot_id(s));
                 st_post(j);
                 m->fw.st_used[s] &= ~(1u << k);
             }
@@ -3439,15 +4225,19 @@ static void store_run(const eng_store_t *r, int id)
             if (k > 0 && used && !(r->flags & ENG_STF_REPLACE))
                 snprintf(why, sizeof why, "state %d holds a sound already", k + 1);
             else {
-                j = st_job_new(J_STATE_IMPORT);
-                j->slot = s, j->index = k, j->req = id, j->total = SL[s].fw.flash_size;
+                j = SL[s].in ? inst_job(J_STATE_IMPORT, s, slot_id(s)) : st_job_new(J_STATE_IMPORT);
+                j->slot = s, j->index = k, j->req = id, j->total = SL[s].in ? 0 : SL[s].fw.flash_size;
                 j->value = k == 0;
-                snprintf(j->id, sizeof j->id, "%s", SL[s].fw.id);
+                snprintf(j->id, sizeof j->id, "%s", slot_id(s));
                 snprintf(j->path, sizeof j->path, "%s", r->dir);
                 if (k == 0) {
-                    undo_keep(s);
-                    fw_obj_ref(SL[s].fw.obj);
-                    j->obj = SL[s].fw.obj;
+                    if (SL[s].in)
+                        inst_undo_keep(s);
+                    else {
+                        undo_keep(s);
+                        fw_obj_ref(SL[s].fw.obj);
+                        j->obj = SL[s].fw.obj;
+                    }
                     m->fw.undo = (uint8_t)(s + 1), m->fw.undo_cur = 0;
                     xflags = ENG_STF_LOAD;
                 }
@@ -3475,7 +4265,7 @@ static void store_run(const eng_store_t *r, int id)
             else {   /* (its autosave now, changed or not: the blob, its FX state, and its firmware copies with
                       * the working memory as it is now, synced: "Saved" is the sound now, not the last autosave's) */
                 for (i = 0; i < NSLOT; i++)
-                    if (SL[i].on && SL[i].pc_proj == k)
+                    if (slot_has(i) && SL[i].pc_proj == k)
                         slot_write(i, 1, 0, 1, NULL);
                 m->seq.dirty = 1;
                 rfm_move_project_flush(m);
@@ -3492,7 +4282,7 @@ static void store_run(const eng_store_t *r, int id)
                 if (k == cur) {   /* (the open one as it is now, its copies too: as a copy of it on the Move) */
                     rfm_move_project_flush(m);
                     for (i = 0; i < NSLOT; i++)
-                        if (SL[i].on && SL[i].pc_proj == k)
+                        if (slot_has(i) && SL[i].pc_proj == k)
                             slot_write(i, 1, 0, 1, NULL);
                 }
                 j = st_job_new(J_PROJECT_DUP);
@@ -3564,7 +4354,7 @@ static void store_watch(uint32_t now, int force)
     MIX(m->seq.proj_used), MIX(rfm_move_project_slot(m)), MIX(m->seq.proj_pending), MIX(rfm_move_proj_fw_loading(m));
     MIX(m->seq.dirty);
     for (s = 0; s < NSLOT; s++) {
-        MIX(SL[s].on), MIX(SL[s].on ? SL[s].serial : 0), MIX(m->fw.st_used[s]), MIX(SL[s].pc_proj + 1);
+        MIX(slot_has(s)), MIX(slot_has(s) ? SL[s].serial : 0), MIX(m->fw.st_used[s]), MIX(SL[s].pc_proj + 1);
         MIX(SL[s].undo != NULL);
         MIX(slot_color(s));
     }
@@ -3601,17 +4391,18 @@ static void store_watch(uint32_t now, int force)
     }
     PUT("],\"slots\":[");
     for (s = 0; s < NSLOT; s++) {
-        char nm[160];
+        char nm[160], vr[80];
         const uint8_t *c = PAL[slot_color(s)];
-        if (!SL[s].on) {
+        if (!slot_has(s)) {
             PUT("%snull", s ? "," : "");
             continue;
         }
-        mj_escape(SL[s].fw.name, nm, sizeof nm);
+        mj_escape(slot_name(s), nm, sizeof nm);
+        mj_escape(slot_ver(s), vr, sizeof vr);
         /* (rfm1cs 0.14.0) used: the library's states 1..31 (bit 0 clear); cur: 0 always, pad 1 is the project's
          * own sound (proj: the project whose copy it is, -1 none); undo: the host keeps one */
         PUT("%s{\"id\":\"%s\",\"name\":\"%s\",\"version\":\"%s\",\"used\":%u,\"cur\":0,\"proj\":%d,\"undo\":%d,"
-            "\"color\":\"#%02x%02x%02x\"}", s ? "," : "", SL[s].fw.id, nm, SL[s].fw.version, m->fw.st_used[s] & ~1u,
+            "\"color\":\"#%02x%02x%02x\"}", s ? "," : "", slot_id(s), nm, vr, m->fw.st_used[s] & ~1u,
             SL[s].pc_proj, SL[s].undo != NULL, c[0], c[1], c[2]);
     }
     PUT("]}");
@@ -3719,6 +4510,8 @@ static void test_pokes(void)
     for (i = 0; i < n; i++) {
         slot_t *sl = &SL[p[i].slot];
         uint8_t *img = sl->on ? (uint8_t *)fw_flash(&sl->fw) : NULL;
+        if (sl->in)   /* (an instrument: its parameter off's own value, as its knob) */
+            inst_set(sl->in, (int)p[i].off, p[i].val);
         if (!img || p[i].off >= sl->fw.flash_size)
             continue;
         img[p[i].off] = p[i].val;
@@ -3981,6 +4774,8 @@ int engine_load(int slot, const char *id, int activate)
     for (i = 0; i < g_web_n; i++)   /* (the installed ids as fw_json last saw them) */
         if (!strcmp(g_web_ids[i], id))
             break;
+    if (i == g_web_n && C.test_api && inst_find(g_ilib, id))   /* (tests: an instrument; the page has no picker of them) */
+        i = -1;
     if (i < g_web_n && g_nwload < (int)(sizeof g_wload / sizeof g_wload[0])) {
         g_wload[g_nwload].slot = slot;
         g_wload[g_nwload].activate = activate;
@@ -4147,6 +4942,12 @@ typedef struct {
     /* the render time of this slot's blocks: this window (the engine reads and clears it once a second) */
     uint64_t win_ns, win_n;
     uint32_t win_max_us;
+    /* an instrument's (inst.h): set by the engine before it hands the block over */
+    inst_t *in;
+    int turn;                           /* not a block: its sound read (inst_turn) */
+    const uint8_t *img;
+    long img_n;
+    uint64_t turn_ns;                   /* the time that took so far */
 } rthr_t;
 static rthr_t RT[NSLOT];
 static int g_threads;                   /* the slots render on their own threads */
@@ -4238,7 +5039,14 @@ static void slot_render(int s, int16_t *blk, const int16_t *ain, int with_ain)
     rthr_t *r = &RT[s];
     const uint64_t t0 = now_ns();
     uint64_t dt;
-    if (with_ain)
+    if (r->in) {
+        if (r->turn) {
+            r->img_n = inst_turn(r->in, &r->img);
+            r->turn_ns += now_ns() - t0;
+            return;
+        }
+        inst_render(r->in, blk);
+    } else if (with_ain)
         fw_render_in(&sl->fw, blk, ain);
     else
         fw_render(&sl->fw, blk);
@@ -4310,7 +5118,8 @@ static void render_slots(int mask, const int16_t *ain)
     int s;
     for (s = 0; s < NSLOT; s++)
         if (mask >> s & 1) {
-            RT[s].with_ain = fw_has_ain(&SL[s].fw);
+            RT[s].in = SL[s].in, RT[s].turn = 0;
+            RT[s].with_ain = !SL[s].in && fw_has_ain(&SL[s].fw);
             RT[s].ain = ain;
         }
     if (!g_threads) {
@@ -4333,6 +5142,40 @@ static void render_slots(int mask, const int16_t *ain)
             }
     }
     g_par_ns += now_ns() - t0;
+}
+
+/* slot s's instrument read by its render thread, between two blocks (inst_turn's answer; the engine waits) */
+static long slot_turn(int s, const uint8_t **img)
+{
+    rthr_t *r = &RT[s];
+    uint32_t d;
+    r->in = SL[s].in, r->turn = 1, r->img = NULL, r->img_n = -1;
+    if (!g_threads)
+        slot_render(s, r->blk, NULL, 0);
+    else {
+        __atomic_store_n(&r->go, r->go + 1, __ATOMIC_RELEASE);
+        fu_wake(&r->go);
+        while ((d = __atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) != r->go)
+            fu_wait(&r->done, d);
+    }
+    r->turn = 0;
+    *img = r->img;
+    return r->img_n;
+}
+/* the volume knob over an instrument's block (a firmware has it as MASTER, with this taper): from where the last block
+ * ended to where it is now */
+static void inst_master(int s)
+{
+    const float to = g_master < 0 ? 1.0f : (float)g_master * (float)g_master / (1023.0f * 1023.0f);
+    const float at = SL[s].in_mg, step = (to - at) / FW_BLOCK;
+    int16_t *b = RT[s].blk;
+    int i;
+    for (i = 0; i < FW_BLOCK && (at != 1.0f || to != 1.0f); i++) {
+        const float g = at + step * (float)(i + 1);
+        b[2 * i] = (int16_t)lrintf(b[2 * i] * g);
+        b[2 * i + 1] = (int16_t)lrintf(b[2 * i + 1] * g);
+    }
+    SL[s].in_mg = to;
 }
 
 /* ---- each thread's CPU (/proc/self/task/<tid>/stat): by name, % of a core over the last window */
@@ -5450,9 +6293,9 @@ static void rec_labels(void)
     int s;
     const char *lab[3] = { "", "", "" };
     for (s = 0; g_rec && s < NSLOT; s++) {
-        rec_set_label(g_rec, REC_ST_SLOT1 + s, SL[s].on ? fw_name(SL[s].fw.id) : NULL);
-        if (s < 3 && SL[s].on)
-            lab[s] = fw_name(SL[s].fw.id);
+        rec_set_label(g_rec, REC_ST_SLOT1 + s, slot_has(s) ? fw_name(slot_id(s)) : NULL);
+        if (s < 3 && slot_has(s))
+            lab[s] = fw_name(slot_id(s));
     }
     if (g_tl)   /* (the take library: an older take named only after its firmware, by the slot it is in) */
         tl_set_labels(g_tl, lab);
@@ -5513,6 +6356,9 @@ static void render_block_(uint32_t now)
         g_beat = run ? g_beat + (double)FW_BLOCK / FW_FS * bpm / 60.0 : 0.0;
         fx_clock(bpm, run, g_beat);
     }
+    for (s = 0; s < NSLOT; s++)
+        if (SL[s].in)
+            memset(SL[s].in_lkf, 0, sizeof SL[s].in_lkf);
     g_kit_adv = 1;
     rfm1cs_session_advance(S, now, FW_BLOCK, FW_FS);   /* the sequencer: its MIDI stamped within this block (through
                                                          * the MIDI FX: route_midi) */
@@ -5543,15 +6389,15 @@ static void render_block_(uint32_t now)
         int mask = 0;
         for (s = 0; s < NSLOT; s++) {
             slot_t *sl = &SL[s];
-            if (!sl->on || !(sounding >> s & 1))
+            if (!slot_has(s) || !(sounding >> s & 1))
                 continue;   /* (loaded, past the voices: its clock waits) */
-            if (fw_has_ain(&sl->fw))   /* ain1: the state when it changed, the input right before its audio */
+            if (sl->on && fw_has_ain(&sl->fw))   /* ain1: the state when it changed, the input right before its audio */
                 fw_ain_info(&sl->fw, ain != NULL, engine_ain_latency());
             mask |= 1 << s;
         }
         render_slots(mask, ain);
         for (s = 0; s < NSLOT; s++)   /* tk1: each record after the block (its frames, its rfm1_tk_input calls) */
-            if (mask >> s & 1) {
+            if (mask >> s & 1 && !SL[s].in) {
                 tk_poll(s, 0);
                 ep_poll(s, 0);   /* ep1: its record after the block (its frames, its rfm1_ep_set calls) */
             }
@@ -5560,12 +6406,14 @@ static void render_block_(uint32_t now)
             const int16_t *sb = RT[s].blk;
             if (!(mask >> s & 1))
                 continue;
+            if (RT[s].in)
+                inst_master(s);
             dry[s] = sb;   /* (the recorder's slot stream: its own block, before level, pan and sends) */
-            if (&sl->fw == g_raw_fw && g_cap_raw && g_cap_raw_n + FW_BLOCK <= g_cap_max) {
+            if (sl->on && &sl->fw == g_raw_fw && g_cap_raw && g_cap_raw_n + FW_BLOCK <= g_cap_max) {
                 memcpy(g_cap_raw + 2u * g_cap_raw_n, sb, sizeof RT[s].blk);
                 g_cap_raw_n += FW_BLOCK;
             }
-            if (&sl->fw == g_scap[s].fw && g_scap[s].n + FW_BLOCK <= g_cap_max) {
+            if (sl->on && &sl->fw == g_scap[s].fw && g_scap[s].n + FW_BLOCK <= g_cap_max) {
                 memcpy(g_scap[s].pcm + 2u * g_scap[s].n, sb, sizeof RT[s].blk);
                 g_scap[s].n += FW_BLOCK;
             }
@@ -5910,6 +6758,33 @@ static void housekeeping(uint32_t now)
                                   "\"tk_states\":%u", sl->tk_claims, esc[0], sl->tk_in, sl->tk_states);
                 }
                 n += snprintf(tmp + n, sizeof tmp - (size_t)n, "}");
+            } else if (sl->in) {   /* an instrument: every call into it counts (its sound's reads too); past the budget
+                                    * two seconds running it is taken out ("Too busy"), deferred */
+                const uint64_t ns = inst_ns(sl->in) + RT[s].turn_ns;
+                rthr_t *r = &RT[s];
+                inst_stats_t st;
+                inst_stats(sl->in, &st);
+                sl->cpu_permille = sl->in_ns_mark ? (uint32_t)((ns - sl->in_ns_mark) / 1000u / (dt ? dt : 1)) : 0;
+                sl->in_ns_mark = ns ? ns : 1;
+                sl->pk_last = sl->pk_acc, sl->pk_acc = 0;
+                sl->rend_avg_us = r->win_n ? (uint32_t)(r->win_ns / r->win_n / 1000u) : 0;
+                sl->rend_max_us = r->win_max_us;
+                n += snprintf(tmp + n, sizeof tmp - (size_t)n, "%s{\"id\":\"%s\",\"inst\":1,\"cpu\":%.1f,\"worst_us\":%u,"
+                              "\"level\":%u,\"boot\":%u,\"states\":%u,\"peak\":%d,\"notes\":%u,\"render_avg_us\":%u,"
+                              "\"render_max_us\":%u,\"render_blocks\":%u,\"turn_us\":%u,\"set_us\":%u,\"slow_sets\":%u}",
+                              s ? "," : "", slot_id(s), sl->cpu_permille / 10.0, st.worst_us, sl->level, sl->serial,
+                              S->core.fw.st_used[s], sl->pk_last, sl->notes, sl->rend_avg_us, sl->rend_max_us,
+                              (uint32_t)r->win_n, st.worst_turn_us, st.worst_set_us, st.slow_sets);
+                r->win_ns = r->win_n = 0, r->win_max_us = 0;
+                if (sl->cpu_permille <= (uint32_t)g_inst_budget)
+                    sl->in_over = 0;
+                else if (++sl->in_over >= 2 && g_ndefer < (int)(sizeof g_defer / sizeof g_defer[0])) {
+                    defer_t *d = &g_defer[g_ndefer++];
+                    memset(d, 0, sizeof *d);
+                    d->a.kind = ACT_INST_BUSY, d->a.slot = (uint8_t)s, d->ser = sl->serial;
+                    fprintf(stderr, "engine: slot %d: Too busy: %s took %.1f %% of a core (the budget: %.1f %%)\n", s + 1,
+                            slot_id(s), sl->cpu_permille / 10.0, g_inst_budget / 10.0);
+                }
             } else
                 n += snprintf(tmp + n, sizeof tmp - (size_t)n, "%snull", s ? "," : "");
         }
@@ -5967,8 +6842,8 @@ static void housekeeping(uint32_t now)
         for (s = 0; s < NSLOT; s++)   /* (flat, for scripts) */
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, ",\"id%d\":\"%s\",\"ver%d\":\"%s\",\"boot%d\":%u,\"states%d\":%u,\"notes%d\":%u,"
                           "\"level%d\":%d,\"pan%d\":%d,\"sha%d\":\"%.12s\"", s,
-                          SL[s].on ? SL[s].fw.id : "", s, SL[s].on ? SL[s].fw.version : "", s,
-                          SL[s].on ? SL[s].serial : 0, s, S->core.fw.st_used[s], s, SL[s].notes, s, SL[s].level, s, SL[s].pan,
+                          slot_id(s), s, slot_ver(s), s,
+                          slot_has(s) ? SL[s].serial : 0, s, S->core.fw.st_used[s], s, SL[s].notes, s, SL[s].level, s, SL[s].pan,
                           s, SL[s].on && SL[s].fw.obj ? SL[s].fw.obj->vt->sha256 : "");   /* (sha: its .rfm1's) */
         /* (rfm1cs 0.13.0) a project's firmwares, the states: the project the slots' memories are (proj_open) and the
          * core's open one (proj_cur), its firmwares loading; per slot whose memory it is (pcproj), the active state as
@@ -5980,8 +6855,8 @@ static void housekeeping(uint32_t now)
                       S->core.seq.projects ? 1 : 0, rfm_move_states_open(&S->core));
         for (s = 0; s < NSLOT; s++)
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, ",\"pcproj%d\":%d,\"stcur%d\":%d,\"cstcur%d\":%d,"
-                          "\"want%d\":\"%s\",\"undo%d\":%d", s, SL[s].on ? SL[s].pc_proj : -1, s,
-                          SL[s].on ? SL[s].st_cur : -1, s, S->core.fw.st_cur[s], s, S->core.pfw_want[s], s,
+                          "\"want%d\":\"%s\",\"undo%d\":%d", s, slot_has(s) ? SL[s].pc_proj : -1, s,
+                          slot_has(s) ? SL[s].st_cur : -1, s, S->core.fw.st_cur[s], s, S->core.pfw_want[s], s,
                           SL[s].undo != NULL);
         /* (README "The working memory") snapshots taken per slot, the last one's cost (us), whether the running
          * instance came from one (not booted from its flash), its module's are whole (snapable); the costliest
@@ -5990,6 +6865,18 @@ static void housekeeping(uint32_t now)
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, ",\"snaps%d\":%u,\"snapus%d\":%u,\"restored%d\":%u,"
                           "\"snapable%d\":%d", s, SL[s].snaps, s, SL[s].snap_us, s, SL[s].on ? SL[s].restored : 0, s,
                           SL[s].on ? fw_snap_able(&SL[s].fw) : 0);
+        for (s = 0; s < NSLOT && C.test_api; s++) {   /* (tests/inst_e2e.sh: each slot's last second's peak, its
+                                                       * instrument's notes and locks on, its changes, first 6 values) */
+            uint32_t v;
+            const uint16_t *val = SL[s].in ? inst_vals(SL[s].in, &v) : NULL;
+            int k;
+            n += snprintf(tmp + n, sizeof tmp - (size_t)n, ",\"ipk%d\":%d,\"iheld%d\":%d,\"ilock%d\":%d,\"ich%d\":%u,"
+                          "\"idue%d\":%d,\"ival%d\":\"", s, slot_has(s) ? SL[s].pk_last : 0, s, val ? inst_held(SL[s].in) : 0,
+                          s, val ? inst_locked(SL[s].in) : 0, s, val ? inst_changes(SL[s].in) : 0, s, SL[s].in_due, s);
+            for (k = 0; val && k < 6 && k < inst_mod(SL[s].in)->fx.np; k++)
+                n += snprintf(tmp + n, sizeof tmp - (size_t)n, "%s%u", k ? " " : "", val[k]);
+            n += snprintf(tmp + n, sizeof tmp - (size_t)n, "\"");
+        }
         n += snprintf(tmp + n, sizeof tmp - (size_t)n, ",\"snap_max_us\":%u,\"restore_max_us\":%u", g_snap_us_max,
                       g_restore_us_max);
         /* the catalog and its downloads */
@@ -6155,6 +7042,9 @@ static void housekeeping(uint32_t now)
                                       SL[s].rend_avg_us, SL[s].rend_max_us, !SL[s].fw.obj || SL[s].fw.obj->mt ? ""
                                       : SL[s].fw.obj->lg ? " (old object)" : " (old object, locked)",
                                       SL[s].fw.c1 ? " +core1" : "");
+                    else if (SL[s].in)
+                        m += snprintf(line + m, sizeof line - (size_t)m, " slot%d %s %u/%u us", s + 1, slot_id(s),
+                                      SL[s].rend_avg_us, SL[s].rend_max_us);
                 tcpu_json(tj, sizeof tj);
                 fprintf(stderr, "engine: blocks %u/%u us (avg/max of 2902),%s; %s; cpu %s\n", g_blk_avg_us,
                         g_blk_max_last, line, g_threads ? "slots on their threads" : "slots on one thread", tj);
@@ -6311,6 +7201,7 @@ static void *engine_main(void *arg)
         speak_watch();
         ann_tick(now);
         housekeeping(now);
+        inst_tick(now);  /* (the instruments: their values, their sounds saved) */
         rec_tick(now);   /* (the sampler app: the recorder's status, its finished takes) */
         loop_tick(now);  /* (looper stage 1: its status, its recordings and loads) */
         mixer_tick(now);
@@ -6464,7 +7355,7 @@ int engine_start(const engine_cfg_t *cfg)
             loop_proj_sync();
     }
     rfm_move_fw_caps(&S->core, RFM_MOVE_CAPS_ALL | RFM_MOVE_CAP_PROJFW | (g_rec ? RFM_MOVE_CAP_SAMPLER : 0) |
-                                   (g_kit ? RFM_MOVE_CAP_KIT : 0) | (g_looper ? RFM_MOVE_CAP_LOOPER : 0) | RFM_MOVE_CAP_EXIT);
+                                   RFM_MOVE_CAP_INST | (g_kit ? RFM_MOVE_CAP_KIT : 0) | (g_looper ? RFM_MOVE_CAP_LOOPER : 0) | RFM_MOVE_CAP_EXIT);
     rfm_move_kit_core_lib(&S->core, kit_has_core(g_kit));   /* (2026-11-26: the browser's second place, when there) */
     /* the sampler app offers: Master, Slot 1..3, Input, Stems, (stage 3b, with the kit) Kit; Source, Mode, Length,
      * Threshold, Input level, (3b) To, (looper round 2) Monitor; the Record tab, (stage 2) Takes and Tools with the take
@@ -6478,7 +7369,9 @@ int engine_start(const engine_cfg_t *cfg)
                        1u << RFM_MOVE_SMP_TAB_RECORD | (g_tl ? 1u << RFM_MOVE_SMP_TAB_TAKES | 1u << RFM_MOVE_SMP_TAB_TOOLS : 0) |
                            (g_looper ? 1u << RFM_MOVE_SMP_TAB_LOOPS : 0),
                        1u << RFM_MOVE_SMP_TO_FILES | (g_kit ? 1u << RFM_MOVE_SMP_TO_KIT : 0));
-    rfm_move_fw_list(&S->core, g_cat->list, g_cat->n);
+    g_inst_budget = C.inst_budget > 0 ? C.inst_budget : INST_BUDGET;
+    g_ilib = inst_scan(C.fx_dir);   /* (the instruments installed, where the FX are) */
+    list_give();
     rfm_move_fw_voices(&S->core, NSLOT);
     rfm_move_set_master(&S->core, 768);
     {
@@ -6493,7 +7386,7 @@ int engine_start(const engine_cfg_t *cfg)
         }
     }
     for (s = 0; s < NSLOT; s++)   /* (before the project: its FX setup's MIX and ROUTE come as it loads) */
-        SL[s].filt = 0xFFFF, SL[s].level = LVL_UNITY, SL[s].pan = 64, SL[s].pc_proj = SL[s].st_cur = -1;
+        SL[s].filt = 0xFFFF, SL[s].level = LVL_UNITY, SL[s].pan = 64, SL[s].pc_proj = SL[s].st_cur = SL[s].in_owe = -1;
     {   /* the Schwung FX modules the user installed: the core's FX setup lists them (before the project names them) */
         int kind, k;
         g_fx_budget = C.fx_budget > 0 ? C.fx_budget : 200;
@@ -6546,6 +7439,11 @@ int engine_start(const engine_cfg_t *cfg)
             if (S->core.fw.slot_id[s][0] && catalog_find(S->core.fw.slot_id[s]) >= 0) {
                 slot_load_now(s, S->core.fw.slot_id[s]);
                 any |= SL[s].on;
+            } else if (inst_id(S->core.fw.slot_id[s]) && inst_find(g_ilib, S->core.fw.slot_id[s])) {
+                st_job_t *j = inst_job(J_FW_OPEN, s, S->core.fw.slot_id[s]);   /* (made on the storage thread) */
+                st_path(j->aux_path, sizeof j->aux_path, "states/%s/flash.bin", j->id);
+                st_post(j);
+                any = 1;
             }
         if (!any && g_nfw > 0) {
             const char *id = C.default_fw && catalog_find(C.default_fw) >= 0 ? C.default_fw : g_fws[0].id;
@@ -6611,6 +7509,15 @@ void engine_stop(void)
     }
     fmr_stop();
     st_worker_stop();
+    {   /* (instruments no one took: the storage thread has ended, so they are this one's) */
+        st_job_t *j;
+        while ((j = st_take())) {
+            if (j->imod && j->ptr)
+                inst_close(j->ptr, NULL), j->ptr = NULL;
+            st_job_free(j);
+        }
+        inst_log_flush();
+    }
     if (C.capture_out && g_cap_out)
         st_write(C.capture_out, g_cap_out, (size_t)g_cap_out_n * 4u);
     if (C.capture_mix && g_cap_mix)

@@ -359,3 +359,56 @@ left its note on. The survey had not looked: it only compared what the host hold
 
 **The coordinator's answers:** MrHyde stays refused. Both readings of decision 4 (only a new error counts; an unusable
 flash.bin is kept and it starts fresh) are accepted. Surge XT's change of HOME is accepted (the host reads neither).
+
+## 9. Stage B: the engine, as built (2026-11-30)
+
+`src/engine.c`, "instruments" (and "an instrument made by the storage thread"); tests: `tests/inst_e2e.sh`.
+
+**Every use of `fw_t` / `SL[s].fw` / `SL[s].on`.** An instrument is `SL[s].in` and its `on` is 0 (also while a firmware
+starts on `rfm1-boot`). `slot_has / slot_id / slot_name / slot_ver / slot_is` say what is there, of either kind.
+
+| Use | An instrument's slot |
+|---|---|
+| KEY, PRESS, BTN, TURN, the takeover's and ep1's actions, EV_RELEASED, `engine_fm1_in` (the page's panel, the FM-1's keys), `frames_policy`, `publish` (screen, LEDs, labels, readouts), `tk_poll`, `ep_poll`, ain1, MIDI out (the page, the routes **from** it, Out, its clock, `tempo_req`), `fmr_*` (a firmware's own words), `page_midi` (editors), `fw_log_flush`, the halt and power-on, `slot_snap` (working memory), the raw captures, `cat_take`'s index, `keep_list`, `g_sweep`, the test API's peek, core 1, `boot_apart` | behind `on`: an empty slot's answer (nothing) |
+| `fm1link_tick` | gets NULL: the plug screen; no key goes through. The FM-1's MIDI jack plays it, as pads do |
+| `active_changed` | no keymap, names, labels or readouts; a dark panel; the page's copy of the screen, the LEDs and its small screen cleared |
+| `slot_midi`, `chain_midi`, `route_out` (**to** it), `route_midi` (clock, start, stop), `notes_off_all`, ROUTE, MIDI FX | `inst_midi`, before `slot_midi`'s look at `on`; see "Who gets a note's end" |
+| MASTER | the host's: its block times the volume knob's taper, ramped over the block (`inst_master`), before everything, as a firmware's own |
+| `slot_render`, `render_slots`, the mix, level, pan, sends, meters (`mt_peak`), the recorder's, looper's and sampler's streams | as a firmware's, from `inst_render` |
+| `slots_tell`, `rec_labels` (takes, stems), `say_slot`, `run_ids_sync` (files in use, States' and project files), `view_info` (`"inst":1`, no panel fields), `mix_json`, `view_live`'s meters, `store_watch`, `store_synced`, the status | its id, name, version, figures |
+| `slot_write` / `slot_save`, `slot_unload`, `undo_keep`, `state_fresh`, the STATE_* actions, `proj_switch`, `proj_adopt`, `pfw_want`, `store_run`, the start, the end, BYE | its own: `inst_save`, `inst_out`, `inst_undo_keep`, `inst_state`, `inst_leave`, `inst_job` .. |
+| web.c, files.c | ids only (`engine_running_ids`): right as they are. `fm1link.c`, `fmreader.c`: given NULL / 0 |
+
+**The hand-over.** `SL[s].in` is the engine thread's alone. `render_slots` and `slot_turn` copy it to `RT[s].in` before
+each go word; the engine does nothing else with the slot until the done word. It is set (`inst_put`) and cleared
+(`inst_out`) only between two blocks, so no render thread has it when its close is posted. The storage thread makes it
+before and closes it after. `--threads 0`: the engine's thread is the render thread.
+
+**Late results.** Every job that makes one has `gen`: a load's is `pfw_gen` (counts up with each load, unload and
+project's wish of that slot), a state's `in_gen` (with each thing that comes into or leaves the slot and as its project
+is left). One that differs, or another id there, is closed without being saved (`inst_close_job`). A project's also needs
+its project still open. The ring is filled ahead **before** these checks: filling runs blocks, which run actions.
+
+**What needs its sound while its worker has it** waits, in order, with what comes after it for that slot (3 s at most,
+then "Busy"); other slots and the slot switch do not wait. A project left meanwhile: its copy is written as soon as it
+can be (`in_owe`), and before any copy of that slot is read again (it is closed first).
+
+**Its image** (`inst_put_image`) is taken once right after it comes in, so a project's copy of another one never stays
+(one that has no sound to store: `J_IMAGE_GONE`), then when something moved: 2 s after a knob, 30 s of playing, and at a
+firmware's moments. It is written only where it differs from the last one written there; flash.bin is not touched before
+the first change. A load by hand over or by an instrument also saves the project itself at once.
+
+**Who gets a note's end** (`slots_midi`). An instrument has, for each source (the pads, the sequencer, each MIDI FX, each
+slot's MIDI out), the notes and the pedal that source has on there; their end is given wherever that source plays now.
+A track routed away, a route taken away and its firmware unloaded let go what is on (`gave_off`). Firmwares are as they
+were.
+
+**Locks** (`inst_act`). One parameter's locks and frees in a block never come out of the order they were asked in (two
+tracks are advanced one after the other, so frames alone could leave one on); a free from outside the sequencer's
+advance is `INST_AFTER`.
+
+**Too busy:** `inst_ns` and the turns' own time; found in `housekeeping`, taken out by `do_deferred` (only that very
+instance). `--inst-budget`.
+
+**Tests only:** `/api/load` takes an instrument's id with `--test-api`; `/api/test/poke` sets its parameter;
+`RFM14_TEST_INST_MS` names a file with the ms a start waits (the simulator's build).

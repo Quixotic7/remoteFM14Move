@@ -1110,6 +1110,16 @@ static void mark_both(const st_job_t *j)
 static int inst_make(st_job_t *j)
 {
     int bad = 0;
+#ifdef RFM14_TEST_BUILD
+    {   /* (tests/inst_e2e.sh: a slow start, for what happens meanwhile; read each time: the file's ms) */
+        const char *t = getenv("RFM14_TEST_INST_MS");
+        size_t n = 0;
+        char *ms = t ? (char *)st_read(t, &n) : NULL;
+        if (ms)
+            usleep((useconds_t)atoi(ms) * 1000u);
+        free(ms);
+    }
+#endif
     j->ptr = inst_open(j->imod, j->data, j->data ? j->len : 0, j->cpu_mask, &bad, j->err, sizeof j->err);
     if (bad == INST_UNSURE) {
         snprintf(j->memwhy, sizeof j->memwhy, "it may not have taken its stored sound");
@@ -1247,7 +1257,8 @@ static int run_inst(st_job_t *j)
         const int want = j->path[0] || j->aux_path[0] || j->path2[0];
         const long len = inst_close(j->ptr, want ? &img : NULL);
         int k;
-        if (len > 0) {                                   /* (none, or too long: what is stored stays) */
+        if (len > 0 && (!j->total || inst_img_hash(img, (size_t)len) != j->total)) {   /* (none, or too long: what is
+                                                          * stored stays) */
             image_json(j->text, img, (uint32_t)len, NULL, 0, &js, &jm);
             for (k = 0; k < 3; k++)
                 if (to[k][0])
@@ -1258,13 +1269,54 @@ static int run_inst(st_job_t *j)
         st_job_free(j);
         return 2;                                        /* (no result) */
     }
+    case J_STATE_SAVE:                                   /* (a library pad reset: a new instance's sound) */
+        if (!j->data) {
+            inst_make(j);
+            if (j->ptr) {
+                const long len = inst_close(j->ptr, &j->data);
+                j->ptr = NULL, j->len = len > 0 ? (uint32_t)len : 0;
+            }
+            if (!j->len) {
+                if (!j->err[0])
+                    snprintf(j->err, sizeof j->err, "%s has no sound to store", j->id);
+                j->used = st_states_used(j->id);
+                return 1;
+            }
+        }
+        return 0;                                        /* (stored below, as any) */
     default:
         return 0;
     }
 }
+static void image_gone(const char *path, const char *id)
+{
+    char jp[ST_PATH + 8], jid[RFM_MOVE_FW_ID_MAX], why[160];
+    uint8_t *b = NULL;
+    size_t n = 0;
+    int kind, mine = 0;
+    const int r = keep_read(path, &b, &n);
+    if (r == 0)
+        return;
+    if (r > 0 && inst_img_is(b, n)) {
+        char *t = inst_img_text(b, n, id, &kind, why, sizeof why);
+        mine = t != NULL;
+        free(t);
+    } else if (r > 0) {
+        pm_json_path(jp, sizeof jp, path);
+        mine = pm_json_id(jp, jid, sizeof jid) == 0 && !strcmp(jid, id);
+    }
+    free(b);
+    if (!mine)
+        keep_drop(path);
+}
 
 static void run_job(st_job_t *j)
 {
+    if (j->kind == J_IMAGE_GONE) {
+        image_gone(j->path, j->id);
+        st_job_free(j);
+        return;
+    }
     if (j->imod || j->kind == J_INST_CLOSE) {
         const int r = run_inst(j);
         if (r == 2)
@@ -1572,8 +1624,20 @@ static void *worker_main(void *arg)
     pthread_mutex_lock(&g_mu);
     for (;;) {
         st_job_t *j;
-        while (!q->head && !g_stop)
-            pthread_cond_wait(&q->cv, &g_mu);
+        while (!q->head && !g_stop) {
+            struct timespec t;
+            if (q != &g_q[0]) {
+                pthread_cond_wait(&q->cv, &g_mu);
+                continue;
+            }
+            clock_gettime(CLOCK_REALTIME, &t);           /* (the instruments' log lines, once a second) */
+            t.tv_sec++;
+            if (pthread_cond_timedwait(&q->cv, &g_mu, &t) == ETIMEDOUT) {
+                pthread_mutex_unlock(&g_mu);
+                inst_log_flush();
+                pthread_mutex_lock(&g_mu);
+            }
+        }
         if (!q->head && g_stop)
             break;
         j = q->head;

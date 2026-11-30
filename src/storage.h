@@ -122,7 +122,10 @@ enum {
      * J_FW_OPEN (by hand), and J_PFW_OPEN's path2: ok 1 the stored sound, 0 none there, 2 one there that could not be
      * used (memwhy why): it starts fresh. An instance back in ptr is the engine's: J_INST_CLOSE when it is not wanted */
     J_INST_CLOSE,         /* ptr: an inst_t the engine gave up: its last sound (locks let go) written to path, aux_path
-                           * and path2 where set, text the .json beside each; then destroyed (no result) */
+                           * and path2 where set (not when it is the very image total says, inst_img_hash; 0: always), text the .json beside
+     * each; then destroyed (no result). J_STATE_SAVE with imod set and no data: a new instance's sound */
+    J_IMAGE_GONE,         /* path, id: the image there gone when it is not id's (id's instrument has no sound to write
+                           * over it; no result) */
     J_PROJECT_IMPORT,     /* index, path (a folder: p.rfmmove, p.fx.json, p.fwK.bin / .json / .mem): the project
                            * there replaced (all of it or none: keep.h; the blob last, through the store); back with err */
 };
@@ -141,6 +144,8 @@ typedef struct st_job {
                                        * err); J_FW_FREE's; R_*: the cat_t */
     void *imod;                       /* (inst.h) the instrument's module (inst_mod_t): this job is an instrument's */
     unsigned cpu_mask;                /* .. the cores its own threads may use */
+    uint32_t gen;                     /* .. (the engine's) what the slot held or wanted when it was asked: a late one is
+                                       * closed, never put in */
     void *snap;                       /* a working memory (memsnap.h ms_snap_t: the job holds a reference) */
     char memwhy[96];                  /* (a state or copy loaded without its working memory: why, "" none) */
     uint64_t total;
