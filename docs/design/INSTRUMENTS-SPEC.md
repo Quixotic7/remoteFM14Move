@@ -252,3 +252,53 @@ as it goes.
 "ui_hierarchy" / "chain_params" instead. The probe's child asks; the host plans from the answer (checked as any other
 text) only when module.json gave none. A `max_param` (a SoundFont's preset count) and a preset list (`list_param`,
 `count_param`) are asked for there too, so every preset can be reached.
+
+## 7. Where it stands, and the coordinator's decisions (2026-11-29, after the first builder)
+
+**These decisions win over sections 1-6 where they differ.**
+
+1. **Tracks 13-16 never have instrument locks:** accepted (the kit's numbers).
+2. **An older build that saves a project loses its instrument locks:** accepted (a stray kit value on a sound is worse).
+   Say so in the README and CHANGES.
+3. **The held Track's menu:** the mock-up's caption is "The layout menu, **as now**", so its drawing is a simplification.
+   Keep today's menu: the scales lit, and the screen with the key and the 16 tracks (the steps select and route them).
+   Only pads 1 and 2 are dark, and the title names the instrument. **The core now draws the mock-up's simpler screen
+   instead: put today's back,** with a test that the 16 tracks are drawn.
+4. **A stored sound and its restore.** Empty the slot (id and file kept) only when it is certain: no such module, a
+   refused probe, create failed, a damaged or foreign file, or the module's own `get_error` after the restore. A
+   different answer from `get_param("state")` is **not** proof (text formats differ, a default is a valid sound): the
+   instrument then plays, and before this run's **first** write over that file the stored bytes and their .json are kept
+   beside it under a new name that never replaces an earlier one (`.kept-1`, `-2`, ..; at most 8, then nothing is
+   overwritten: refused, logged).
+5. **No image is ever lost** (the first builder's list): a firmware whose slot finds an instrument's image, or the other
+   way round, or another id's, gets the same protection as 4 **before** its first autosave, on every path that loads or
+   writes one (a project's copy, flash.bin, States, undo, import, paste). `J_PFW_OPEN` checks the header's id, not only
+   the .json's; a missing or wrong .json with a valid header is used, not started fresh over. An image and its .json are
+   always kept together. Each has a test that fails without it.
+6. **Which parameters may be locked: be strict.** The probe's "set it elsewhere and back" passed for a preset. It may
+   stay as a second check, but a parameter is first left out when it looks like a chooser: its key or name has preset,
+   patch, program, bank, sample, file, soundfont, instrument, kit, model or rom as a word or part of one (case does not
+   matter); it is the module's `list_param` (or its page uses one); or its number of values comes from a `count_param` or
+   `max_param`. Anything doubtful has no locks. The module's own "engine" or "algorithm" list (Plaits' Engine) may be
+   locked if the probe passes it. Test with a module that fools the probe.
+7. **A lock is exact to the block** (2.9 ms), before its note: accepted.
+8. **Stuck notes: zero tolerance.** Failures 5 and 6 of the first builder's last run are treated as real until their
+   cause is known. Never fix one by moving its test's timing.
+9. The looper branch (host 61c7f51, core 84d6f9c) is **merged** here. Do not merge again.
+
+**Built and checked:** the core's side, by `tests/move_inst.c` (rerun it after item 3). **Written, not working:**
+`src/inst.c` (its unit test had 6 failures, and it was changed after that run without being built). **Written, never
+built:** the storage and catalog changes. **Not started:** `main.c` (wire `--inst-probe` first: the probe starts this same
+program with it; without it a probe would start a second host), the engine, the page, `inst_e2e.sh`, the suite, the docs,
+the real modules, the screens. `unit.c` has not been run since fx.c's planner was shared: run it first.
+
+### The three stages (one builder each, in order; each ends tested and committed)
+
+- **A. The module host and the sounds on disk.** Core item 3 above. Build; `unit` (the FX tests) first; `--inst-probe` in
+  main.c; `inst.c` right, every failure explained; storage with decisions 4-6; plain, ASan + UBSan and TSan runs of the
+  inst and storage unit tests; the protections taken out one by one. Then the 25 real modules, offline: it is the best
+  test of `inst.c`, so it comes here, before the engine.
+- **B. The engine.** Every `fw_t` use classified; load, unload, MIDI, render turns, parameters and locks, level and
+  sends, "Too busy", projects, States, undo, the merged browser list, speech, the status; the looper, sampler and kit
+  beside it; `tests/inst_e2e.sh`. The existing suite passes.
+- **C. The page, the docs, the screens,** the whole suites, the mutation checks of the engine's protections.
