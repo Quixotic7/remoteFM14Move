@@ -16,7 +16,9 @@
       "shade",
       "lane",
       "zap",
-      "master"
+      "master",
+      "dense",
+      "grade"
      ],
      "params": [
       {
@@ -57,6 +59,22 @@
        "type": "int",
        "min": 0,
        "max": 100,
+       "default": 0
+      },
+      {
+       "key": "dense",
+       "name": "Dense",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 98
+      },
+      {
+       "key": "grade",
+       "name": "Grade",
+       "type": "int",
+       "min": 0,
+       "max": 1,
        "default": 0
       }
      ]

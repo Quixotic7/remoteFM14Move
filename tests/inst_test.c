@@ -788,14 +788,14 @@ static void pads(void)
     int bad, k, ok = 1;
     inst_t *x = open_("sw-testpads", NULL, 0, &bad, err);
     inst_mod_t *m = mod("sw-testpads");
-    static const char *const NO[4] = { "level", "shade", "lane", "zap" };
-    CHECK(x && m->lock_ok[par(m, "master")], "the control: a pad machine's honest master may be locked %s", err);
-    for (k = 0; k < 4; k++) {
+    static const char *const NO[5] = { "level", "shade", "lane", "zap", "grade" };
+    CHECK(x && m->lock_ok[par(m, "master")] && m->lock_ok[par(m, "dense")], "the control: a pad machine's honest master may be locked %s", err);
+    for (k = 0; k < 5; k++) {
         ok &= !m->lock_ok[par(m, NO[k])] && !inst_chooser(&m->fx.p[par(m, NO[k])]);
         if (m->lock_ok[par(m, NO[k])])
             printf("        %s may be locked\n", NO[k]);
     }
-    CHECK(ok, "the last played pad's values, the pad's picker, a button: none may be locked, by the probe alone (not their names)");
+    CHECK(ok, "the last played pad's values, the pad's picker, a button, one that holds another to a limit only at its default: none may be locked, by the probe alone (not their names)");
     if (x)
         inst_close(x, NULL);
 }

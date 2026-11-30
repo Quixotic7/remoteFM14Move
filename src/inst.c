@@ -1588,13 +1588,21 @@ int inst_probe_main(const char *dir, const char *so)
      *     be set back on the other pad, and that shows here;
      *   - then its own value, every other parameter's, and its "state" are what they were (all of them: a state need
      *     not have everything in it; what changes by itself or with the notes is left out).
-     * Each timed, the best of its sets: over 1 ms it is slow. Right before each one all the others are moved off where
-     * they are: a new instance IS its first preset, so a preset set elsewhere and back would bring everything back and
+     * Each timed, the best of its sets: over 1 ms it is slow. First each one at both its ends in an instance as it is
+     * made (one may hold another to a limit that only its own default is past, and that does not come back: Granny's
+     * quality and its density); a new instance after each that is not good. Then right before each one all the others
+     * are moved off where they are: a new instance IS its first preset, so a preset set elsewhere and back would bring everything back and
      * look harmless. A preset among the ones moved sets some of them again, so a second pass tries the good ones once
      * more without moving the bad ones the first found (two such parameters cannot hide each other). Only what passed
-     * both is said: a sweep cut short says nothing of the rest, and they have no locks */
+     * all is said: a sweep cut short says nothing of the rest, and they have no locks */
+    if (a.api->destroy_instance)
+        a.api->destroy_instance(a.p);
+    if (!(a.p = a.api->create_instance(dir, NULL))) {
+        say("fail a third instance could not be made\n");
+        return 1;
+    }
     {
-        static int good[NP], wild[NP];
+        static int good[NP], wild[NP], first[NP];
         static uint32_t took[NP];
         static char all[NP][VTEXT];
         const uint64_t t0 = now_ns(), lim = (uint64_t)inst_sweep_ms * 1000000u;
@@ -1613,15 +1621,18 @@ int inst_probe_main(const char *dir, const char *so)
             }
             stable = (w ? stable : 1) && n0 > 0 && call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && !strcmp(s0, s1);
         }
-        for (k = 0; k < m.fx.np; k++)
-            good[k] = !wild[k];
-        for (pass = 0; pass < 2; pass++)
+        for (pass = 0; pass < 3; pass++) {
+            if (pass < 2)                                /* (the second tries them all again: one the first refused is
+                                                          * moved there like the rest; left where it is, all a pad
+                                                          * picker's pads would look the same) */
+                for (k = 0; k < m.fx.np; k++)
+                    first[k] = pass ? good[k] : 1, good[k] = !wild[k];
             for (k = 0; k < m.fx.np && now_ns() - t0 < lim; k++) {   /* (out of time: the rest have no locks) */
                 char own[VTEXT], v[VTEXT];
                 int j, v0, to, r, ok = good[k];
                 if (ok && (m.imax[k] < 1 || call_get(&a, m.fx.p[k].key, own, sizeof own) <= 0))
                     ok = 0;                              /* (it does not say its value: what would a lock go back to) */
-                for (j = 0; ok && j < m.fx.np; j++) {
+                for (j = 0; pass && ok && j < m.fx.np; j++) {
                     if (j == k || !good[j] || m.imax[j] < 1 || took[j] > INST_SLOW_US ||
                         call_get(&a, m.fx.p[j].key, v, sizeof v) <= 0)
                         continue;
@@ -1640,7 +1651,8 @@ int inst_probe_main(const char *dir, const char *so)
                         s0[0] = 0;
                     snprintf(own, sizeof own, "%s", all[k]);
                     v0 = own[0] ? unwire(&m, k, own) : -1;
-                    to = w == 0 || m.imax[k] < 3 ? (2 * v0 > m.imax[k] ? 0 : m.imax[k]) : (v0 + m.imax[k] / 2) % (m.imax[k] + 1);
+                    to = !pass ? (w == 0 ? (v0 == 0 ? m.imax[k] : 0) : v0 == m.imax[k] ? 0 : m.imax[k])
+                       : w == 0 || m.imax[k] < 3 ? (2 * v0 > m.imax[k] ? 0 : m.imax[k]) : (v0 + m.imax[k] / 2) % (m.imax[k] + 1);
                     if (v0 < 0 || to == v0 || wire(&m, k, to, v, sizeof v) < 0) {
                         ok = 0;
                         break;
@@ -1667,12 +1679,23 @@ int inst_probe_main(const char *dir, const char *so)
                     if (stable && ok)
                         ok = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && !strcmp(s0, s1);
                 }
+                if (!pass && good[k] && !ok) {           /* (what it did is not the next one's) */
+                    if (a.api->destroy_instance)
+                        a.api->destroy_instance(a.p);
+                    if (!(a.p = a.api->create_instance(dir, NULL))) {
+                        say("fail another instance could not be made\n");
+                        return 1;
+                    }
+                }
                 good[k] = ok;
-                if (pass || !ok)                         /* (refused at once; good only after both) */
-                    say("p %d %d %u\n", k, ok, took[k]);
+                if (pass == 2 || !ok)                    /* (refused at once; good only after all three) */
+                    say("p %d %d %u\n", k, ok && first[k], took[k]);
             }
+        }
+        for (k = 0; k < m.fx.np; k++)
+            good[k] &= first[k];
         /* does its state bring all of it back? Its good ones moved, its state into a new one, the values compared */
-        if (pass == 2 && now_ns() - t0 < lim && state_ok) {
+        if (pass == 3 && now_ns() - t0 < lim && state_ok) {
             for (k = 0; k < m.fx.np; k++)
                 if (good[k] && !inst_chooser(&m.fx.p[k]) && took[k] <= INST_SLOW_US &&
                     call_get(&a, m.fx.p[k].key, t, sizeof t) > 0 && (i = unwire(&m, k, t)) >= 0 &&
