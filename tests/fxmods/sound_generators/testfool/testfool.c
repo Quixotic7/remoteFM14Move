@@ -4,9 +4,10 @@
  * for all of them: only their names and where they are listed say what they are. cutoff and engine are honest */
 #include "../guard.h"
 static const char *const KEYS[] = { "cutoff", "engine", "PROGRAM", "userBank2", "soundFontIdx", "chrome", "which", "pick",
-                                    "howmany", "vari", "n_which" };
+                                    "howmany", "vari", "n_which",
+                                    "all_decay", "copy_a_b", "ui_page", "cv_init", "rndpan", "btn" };
 #define NK ((int)(sizeof KEYS / sizeof KEYS[0]))
-typedef struct { int busy, ph, on, v[16]; } s_t;
+typedef struct { int busy, ph, on, v[24]; } s_t;
 static void *create(const char *d, const char *j) { (void)d, (void)j; return calloc(1, sizeof(s_t)); }
 static void destroy(void *i) { free(i); }
 static void midi(void *i, const uint8_t *m, int n, int src) { s_t *s = i; (void)src; if (n == 3) s->on = (m[0] & 0xF0) == 0x90 && m[2]; }

@@ -81,6 +81,9 @@
       },
       {
        "level": "two"
+      },
+      {
+       "level": "three"
       }
      ]
     },
@@ -108,6 +111,67 @@
        "type": "int",
        "min": 0,
        "max": 100,
+       "default": 0
+      }
+     ]
+    },
+    "three": {
+     "name": "Three",
+     "knobs": [
+      "all_decay",
+      "copy_a_b",
+      "ui_page",
+      "cv_init",
+      "rndpan",
+      "btn"
+     ],
+     "params": [
+      {
+       "key": "all_decay",
+       "name": "Decays",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "copy_a_b",
+       "name": "AB",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "ui_page",
+       "name": "Page",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "cv_init",
+       "name": "Voice",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "rndpan",
+       "name": "Pans",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "btn",
+       "name": "Reset EQ",
+       "type": "int",
+       "min": 0,
+       "max": 1,
        "default": 0
       }
      ]

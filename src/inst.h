@@ -52,6 +52,7 @@ typedef struct inst_mod {
     int probed;
     char why[200];
     int state_ok;                   /* its "state" can be read and set back; 0: its parameters are saved instead */
+    int lossy;                      /* .. but does not bring all of its values back: they are saved beside it (kind 3) */
     long need_kb;                   /* the memory its first instance took in the probe */
     uint8_t back_ok[FX_MAX_PARAMS]; /* the probe: set elsewhere and back, nothing else changed (not enough by itself) */
     uint8_t lock_ok[FX_MAX_PARAMS]; /* .. and not a chooser (inst_chooser): it may be locked */
@@ -74,8 +75,10 @@ inst_mod_t *inst_find(inst_lib_t *lib, const char *id);
 void inst_lib_free(inst_lib_t *lib);
 
 /* ---- a saved sound: "RFM1INST", u32 version 1, u32 kind, the id (32, NUL padded), u32 length, u32 FNV-1a of the text,
- * the text (kind 1: the module's "state"; 2: its parameters, "key=value" lines). A firmware's image never starts so */
-enum { INST_K_STATE = 1, INST_K_PARAMS = 2 };
+ * the text (kind 1: the module's "state"; 2: its parameters, "key=value" lines; 3, for a module whose state does not
+ * bring all its values back: the state's length (10 digits, a line break), the state, the lines of the parameters that
+ * may be locked, set after it where they differ). A firmware's image never starts so */
+enum { INST_K_STATE = 1, INST_K_PARAMS = 2, INST_K_BOTH = 3 };
 int inst_img_is(const uint8_t *b, size_t n);             /* 1: an instrument's (its first bytes), whatever else */
 /* the whole of it checked, for this id: its text (NUL-ended, malloc'd) and kind; NULL with why */
 char *inst_img_text(const uint8_t *b, size_t n, const char *id, int *kind, char *why, size_t cap);
@@ -86,7 +89,7 @@ uint32_t inst_img_make(uint8_t *out, const char *id, int kind, const char *text,
 typedef struct inst inst_t;
 /* (the storage thread) the probe (once a run), the memory check, dlopen, create_instance, img restored when there is
  * one (NULL: as the module starts). NULL with err: refused. *bad: 0; INST_BAD with NULL: the stored sound is why, for
- * certain (damaged, another's, or the module's own error after it): never write over it as it is; INST_UNSURE with an
+ * certain (damaged, another's, or an error of the module's own that it did not have before it): never write over it as it is; INST_UNSURE with an
  * instance: it plays, but it does not say what it was given (another way to write it, or it did not take it): keep the
  * stored bytes before the first write over them. cpu_mask: the cores the module's own threads may use (0: any) */
 enum { INST_BAD = 1, INST_UNSURE = 2 };
@@ -137,7 +140,8 @@ void inst_log_flush(void);
 
 /* 1: the parameter may choose a whole sound (its key or a name of it has preset, patch, program, bank, sample, file,
  * soundfont, instrument, kit, model or rom anywhere in it; a level's list_param or the like; its number of values is
- * asked for): never locked, whatever the probe found */
+ * asked for), or does something that cannot be taken back ("rnd", or the word init, reset, copy, swap, save, all ..):
+ * never locked, whatever the probe found */
 int inst_chooser(const fx_param_t *p);
 /* the child's side of the probe (main.c: --inst-probe DIR SO): 0 ok; what it found goes to descriptor 3 */
 int inst_probe_main(const char *dir, const char *so);

@@ -1,0 +1,40 @@
+{
+ "id": "testlossy",
+ "name": "Lossy Test",
+ "abbrev": "LO",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "api_version": 2,
+ "capabilities": {
+  "component_type": "sound_generator",
+  "ui_hierarchy": {
+   "levels": {
+    "root": {
+     "name": "Main",
+     "knobs": [
+      "volume",
+      "tone"
+     ],
+     "params": [
+      {
+       "key": "volume",
+       "name": "Volume",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "tone",
+       "name": "Tone",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

@@ -193,7 +193,7 @@ static void scan(const char *tmp)
     inst_mod_t *m;
     int i, sorted = 1;
     L = inst_scan(MODS);
-    CHECK(L->n == 10, "%d instruments listed", L->n);
+    CHECK(L->n == 12, "%d instruments listed", L->n);
     for (i = 1; i < L->n; i++)
         sorted &= strcasecmp(L->mod[i - 1].name, L->mod[i].name) <= 0;
     CHECK(sorted, "A-Z by name");
@@ -746,7 +746,8 @@ static void races(void)
 static void choosers(void)
 {
     static const char *const YES[] = { "cutoff", "engine" }, *const NO[] = { "PROGRAM", "userBank2", "soundFontIdx", "chrome",
-                                                                             "howmany", "vari", "which", "pick", "n_which" };
+                                                                             "howmany", "vari", "which", "pick", "n_which",
+                                                                             "all_decay", "copy_a_b", "ui_page", "cv_init", "rndpan", "btn" };
     char err[300];
     int bad, i, k, fooled = 0, refused = 0, n = 0;
     inst_t *x = open_("sw-testfool", NULL, 0, &bad, err);
@@ -767,8 +768,9 @@ static void choosers(void)
         if (m->lock_ok[k])
             printf("        %s may be locked\n", NO[i]);
     }
-    CHECK(n == 9 && fooled == 9, "the probe alone passes every chooser (%d of %d)", fooled, n);
-    CHECK(refused == 9, "none of them may be locked (%d of %d)", refused, n);
+    /* (n_which is the one it does not pass any more: it takes no value) */
+    CHECK(n == 15 && fooled == 14, "the probe alone passes every chooser and button but one (%d of %d)", fooled, n);
+    CHECK(refused == 15, "none of them may be locked (%d of %d)", refused, n);
     if (x) {
         slot_t s;
         slot_start(&s, x);
@@ -777,6 +779,68 @@ static void choosers(void)
         CHECK(inst_locked(x) == 1, "a lock asked for on one is nothing, the control's is there (%d)", inst_locked(x));
         slot_stop(&s), inst_close(x, NULL);
     }
+}
+/* the last played pad's values, its pad's picker and a button, in a state that shows none of them (testpads), and what
+ * a lock on one of them would do */
+static void pads(void)
+{
+    char err[300];
+    int bad, k, ok = 1;
+    inst_t *x = open_("sw-testpads", NULL, 0, &bad, err);
+    inst_mod_t *m = mod("sw-testpads");
+    static const char *const NO[4] = { "level", "shade", "lane", "zap" };
+    CHECK(x && m->lock_ok[par(m, "master")], "the control: a pad machine's honest master may be locked %s", err);
+    for (k = 0; k < 4; k++) {
+        ok &= !m->lock_ok[par(m, NO[k])] && !inst_chooser(&m->fx.p[par(m, NO[k])]);
+        if (m->lock_ok[par(m, NO[k])])
+            printf("        %s may be locked\n", NO[k]);
+    }
+    CHECK(ok, "the last played pad's values, the pad's picker, a button: none may be locked, by the probe alone (not their names)");
+    if (x)
+        inst_close(x, NULL);
+}
+/* a state that does not bring its volume back (testlossy), and an error the module always has */
+static void lossy(void)
+{
+    char err[300], why[160], *t = NULL;
+    int bad, kind = 0;
+    uint32_t ver;
+    uint8_t *img = NULL, old[200];
+    int16_t blk[2 * INST_BLOCK];
+    long n;
+    inst_t *x = must(open_("sw-testlossy", NULL, 0, &bad, err), err);
+    inst_mod_t *m = mod("sw-testlossy");
+    CHECK(m->lossy && !mod("sw-testpoly")->lossy && !mod("sw-testpads")->lossy, "a state that loses a value is found; others' do not");
+    inst_set(x, par(m, "volume"), 56), inst_set(x, par(m, "tone"), 33);
+    inst_render(x, blk);
+    n = inst_close(x, &img);
+    t = n > 0 ? inst_img_text(img, (size_t)n, "sw-testlossy", &kind, why, sizeof why) : NULL;
+    CHECK(t && kind == INST_K_BOTH && strstr(t, "volume 56 tone 33") && strstr(t, "volume=56\n"), "its sound has both: %s", t ? t : "none");
+    free(t);
+    x = open_("sw-testlossy", img, (size_t)n, &bad, err);
+    CHECK(x && bad == 0 && inst_vals(x, &ver)[par(m, "volume")] == 56 && inst_vals(x, &ver)[par(m, "tone")] == 33,
+          "its volume is back, and it is known to be (an error it always has is nothing of it): %d %s", bad, err);
+    inst_close(x, NULL);
+    {   /* the control: its state alone (a sound saved before this) loses the volume, and that is known */
+        static const char S[] = "volume 56 tone 33", T[] = "torn";
+        n = inst_img_make(old, "sw-testlossy", INST_K_STATE, S, (uint32_t)strlen(S));
+        x = open_("sw-testlossy", old, (size_t)n, &bad, err);
+        CHECK(x && bad == INST_UNSURE && inst_vals(x, &ver)[par(m, "volume")] == 80, "its state alone: the volume is lost, the stored one to be kept (%d)", bad);
+        inst_close(x, NULL);
+        n = inst_img_make(old, "sw-testlossy", INST_K_STATE, T, (uint32_t)strlen(T));
+        x = open_("sw-testlossy", old, (size_t)n, &bad, err);
+        CHECK(!x && bad == INST_BAD && strstr(err, "torn"), "another error than it always has: refused: %s", err);
+    }
+    {   /* the length in it must fit the rest */
+        static const char W[] = "0000000999\nvolume 1 tone 2", V[] = "00x0000017\nvolume 56 tone 33";
+        n = inst_img_make(old, "sw-testlossy", INST_K_BOTH, W, (uint32_t)strlen(W));
+        x = open_("sw-testlossy", old, (size_t)n, &bad, err);
+        n = inst_img_make(old, "sw-testlossy", INST_K_BOTH, V, (uint32_t)strlen(V));
+        CHECK(!x && bad == INST_BAD, "a length that is not its: damaged: %s", err);
+        x = open_("sw-testlossy", old, (size_t)n, &bad, err);
+        CHECK(!x && bad == INST_BAD, "no length: damaged");
+    }
+    free(img);
 }
 static void ends(const char *tmp)                        /* testend under each name: how its process ends there */
 {
@@ -1273,6 +1337,7 @@ int main(int argc, char **argv)
     scan(tmp);
     refusals();
     choosers();
+    pads();
     ends(tmp);
 #ifdef __linux__
     {
@@ -1287,6 +1352,7 @@ int main(int argc, char **argv)
     playing();
     saved();
     order();
+    lossy();
     slow();
     sweep();
 #ifndef OLD_INST

@@ -198,6 +198,25 @@ static void clean_params(fx_mod_t *f)
     for (k = 0; k < f->npg; k++)
         ascii(f->pg[k].name, sizeof f->pg[k].name, f->pg[k].name);
 }
+/* 1: its words say it does something (a button: what it did cannot be taken back), works on all of them at once, or
+ * moves about the module's own screen: "rnd" anywhere, else a whole word */
+static int does(const char *t)
+{
+    static const char *const W[] = { "randomize", "randomise", "init", "reset", "copy", "swap", "paste", "clear", "save",
+                                     "load", "store", "delete", "undo", "redo", "panic", "all", "ui" };
+    size_t i, n;
+    if (strcasestr(t, "rnd"))
+        return 1;
+    while (*t) {
+        for (n = 0; isalnum((unsigned char)t[n]); n++)
+            ;
+        for (i = 0; i < sizeof W / sizeof W[0]; i++)
+            if (n == strlen(W[i]) && !strncasecmp(t, W[i], n))
+                return 1;
+        t += n ? n : 1;
+    }
+    return 0;
+}
 int inst_chooser(const fx_param_t *p)
 {
     static const char *const W[] = { "preset", "patch", "program", "bank", "sample", "file", "soundfont", "instrument",
@@ -206,7 +225,7 @@ int inst_chooser(const fx_param_t *p)
     for (i = 0; i < sizeof W / sizeof W[0]; i++)
         if (strcasestr(p->key, W[i]) || strcasestr(p->name, W[i]) || strcasestr(p->sname, W[i]))
             return 1;
-    return p->chooser || p->maxp[0];
+    return p->chooser || p->maxp[0] || does(p->key) || does(p->name);
 }
 /* a module's folder: 0 listed (m filled), -1 not (why, for the log, "" nothing to say) */
 static int scan_one(inst_mod_t *m, const char *dir, const char *folder, char *why, size_t cap)
@@ -383,6 +402,7 @@ void inst_lib_free(inst_lib_t *L)                        /* (no instance left; a
 }
 
 /* ------------------------------------------------------------------ a saved sound --- */
+#define BOTH_AT 11                                       /* INST_K_BOTH: its state's length, 10 digits and a line break */
 static const char MAGIC[8] = { 'R', 'F', 'M', '1', 'I', 'N', 'S', 'T' };
 static uint32_t fnv(const uint8_t *p, size_t n)
 {
@@ -417,7 +437,7 @@ char *inst_img_text(const uint8_t *b, size_t n, const char *id, int *kind, char 
         snprintf(why, cap, "it is not an instrument's sound");
         return NULL;
     }
-    if (n < INST_HDR || r32(b + 8) != 1 || (r32(b + 12) != INST_K_STATE && r32(b + 12) != INST_K_PARAMS)) {
+    if (n < INST_HDR || r32(b + 8) != 1 || (r32(b + 12) < INST_K_STATE || r32(b + 12) > INST_K_BOTH)) {
         snprintf(why, cap, "it is a newer or damaged file");
         return NULL;
     }
@@ -966,7 +986,31 @@ static long image(inst_t *x)
             call_set(x, x->mod->fx.p[k].key, x->base[k]);
     x->why[0] = 0;
     if (x->mod->state_ok) {
-        n = call_get(x, "state", text, INST_STATE_MAX + 1);
+        const int at = x->mod->lossy ? BOTH_AT : 0;
+        n = call_get(x, "state", text + at, INST_STATE_MAX + 1 - at);
+        if (n > 0 && at) {                               /* (its length, it, then the values it does not bring back) */
+            size_t o;
+            kind = INST_K_BOTH;
+            {
+                char h[BOTH_AT + 1];
+                snprintf(h, sizeof h, "%0*ld\n", at - 1, n);
+                memcpy(text, h, (size_t)at);             /* (no NUL: the state is right after) */
+            }
+            for (o = (size_t)(at + n), k = 0; k < x->mod->fx.np && n > 0; k++) {
+                char t[VTEXT];
+                const size_t room = INST_STATE_MAX - o;
+                int w;
+                if (!x->mod->lock_ok[k] || call_get(x, x->mod->fx.p[k].key, t, sizeof t) <= 0 || strchr(t, '\n'))
+                    continue;
+                w = snprintf(text + o, room, "%s=%s\n", x->mod->fx.p[k].key, t);
+                if (w < 0 || (size_t)w >= room)
+                    n = -2;
+                else
+                    o += (size_t)w;
+            }
+            if (n > 0)
+                n = (long)o;
+        }
         if (n == -2)
             snprintf(x->why, sizeof x->why, "its sound is over %d KB: not saved, the stored one kept", INST_STATE_MAX / 1024);
         else if (n <= 0)
@@ -1055,81 +1099,119 @@ static int same_name(int tid)                            /* a thread has this on
     return its[0] && !strcmp(its, mine);
 }
 #endif
-/* the module's own word that something is wrong with it */
-static int said_error(inst_t *x, char *why, size_t cap)
+/* the module's own word that something is wrong with it ("" nothing) */
+static void said_error(inst_t *x, char e[160])
 {
-    char e[160];
-    int n;
-    memset(e, 0, sizeof e);
-    if (!x->api->get_error || (n = x->api->get_error(x->p, e, (int)sizeof e)) <= 0)
-        return 0;
-    e[sizeof e - 1] = 0;
-    if (!e[0])
-        return 0;
-    ascii(e, sizeof e, e);
-    snprintf(why, cap, "its own error after its stored sound: %.100s", e);
-    return 1;
+    memset(e, 0, 160);
+    if (x->api->get_error && x->api->get_error(x->p, e, 160) <= 0)
+        e[0] = 0;
+    e[159] = 0;
+    ascii(e, 160, e);
 }
-/* the sound into a new instance: 0 taken (it says the very same); 1 not known (it says something else: another way to
- * write it, or it did not take it; that is no proof of either); -1 certainly not (the module's own error; why) */
-static int restore(inst_t *x, const char *text, int kind, char *why, size_t cap)
+/* "key=value" lines set (only: those not so already, and of parameters that change nothing else): 1 all of them are so
+ * now, 0 one is not (or is no parameter any more) */
+static int lines_in(inst_t *x, const char *p, int only)
 {
     int same = 1;
-    if (kind == INST_K_PARAMS) {
-        const char *p = text;
-        while (*p) {
-            const char *e = strchr(p, '\n'), *eq = memchr(p, '=', e ? (size_t)(e - p) : strlen(p));
-            char key[VTEXT], v[VTEXT], now[VTEXT];
-            int k, got = 0;
-            if (!e)
-                e = p + strlen(p);
-            if (eq && eq < e && (size_t)(eq - p) < sizeof key && (size_t)(e - eq - 1) < sizeof v) {
-                snprintf(key, sizeof key, "%.*s", (int)(eq - p), p);
-                snprintf(v, sizeof v, "%.*s", (int)(e - eq - 1), eq + 1);
-                for (k = 0; k < x->mod->fx.np; k++)      /* (only its own parameters, never another key) */
-                    if (!strcmp(x->mod->fx.p[k].key, key)) {
-                        call_set(x, key, v);
-                        got = call_get(x, key, now, sizeof now) > 0 && !strcmp(now, v);
-                    }
+    while (*p) {
+        const char *e = strchr(p, '\n'), *eq = memchr(p, '=', e ? (size_t)(e - p) : strlen(p));
+        char key[VTEXT], v[VTEXT], now[VTEXT];
+        int k, got = 0;
+        if (!e)
+            e = p + strlen(p);
+        if (eq && eq < e && (size_t)(eq - p) < sizeof key && (size_t)(e - eq - 1) < sizeof v) {
+            snprintf(key, sizeof key, "%.*s", (int)(eq - p), p);
+            snprintf(v, sizeof v, "%.*s", (int)(e - eq - 1), eq + 1);
+            for (k = 0; k < x->mod->fx.np; k++) {        /* (only its own parameters, never another key) */
+                if (strcmp(x->mod->fx.p[k].key, key))
+                    continue;
+                got = call_get(x, key, now, sizeof now) > 0 && !strcmp(now, v);
+                if (!only || (!got && x->mod->lock_ok[k])) {
+                    call_set(x, key, v);
+                    got = call_get(x, key, now, sizeof now) > 0 && !strcmp(now, v);
+                }
             }
-            same &= got;
-            p = *e ? e + 1 : e;
         }
-    } else {
-        char *was = malloc(INST_STATE_MAX + 1), *now = malloc(INST_STATE_MAX + 1), *last = malloc(INST_STATE_MAX + 1);
-        int16_t blk[2 * INST_BLOCK];
-        int t, b, still = 0;
-        if (!was || !now || !last) {
-            free(was), free(now), free(last);
-            snprintf(why, cap, "no memory");
+        same &= got;
+        p = *e ? e + 1 : e;
+    }
+    return same;
+}
+/* its "state" set: 1 it says the very same, 0 something else, -1 no memory */
+static int state_in(inst_t *x, const char *text)
+{
+    char *was = malloc(INST_STATE_MAX + 1), *now = malloc(INST_STATE_MAX + 1), *last = malloc(INST_STATE_MAX + 1);
+    int16_t blk[2 * INST_BLOCK];
+    int t, b, same = 0, still = 0;
+    if (!was || !now || !last) {
+        free(was), free(now), free(last);
+        return -1;
+    }
+    if (call_get(x, "state", was, INST_STATE_MAX + 1) <= 0)
+        was[0] = 0;
+    call_set(x, "state", text);
+    /* a module may load on a thread of its own: until it says what it was given, or something that is not a new
+     * instance's and stays the same (60 ms), at most a second */
+    for (t = 0, last[0] = 0; t < 50; t++) {
+        if (call_get(x, "state", now, INST_STATE_MAX + 1) <= 0)
+            now[0] = 0;
+        if ((same = !strcmp(now, text)) || !text[0])
+            break;
+        still = now[0] && !strcmp(now, last) && strcmp(now, was) ? still + 1 : 0;
+        if (still >= 3)
+            break;
+        memcpy(last, now, strlen(now) + 1);
+        /* (one that loads as it renders; never beside another instance of it: skipped while one does, and a block at a
+         * time, so that one never waits longer than a block, at its priority) */
+        for (b = 0; b < 4; b++)
+            if (pthread_mutex_trylock(x->mod->mu) == 0) {
+                x->api->render_block(x->p, blk, INST_BLOCK);
+                pthread_mutex_unlock(x->mod->mu);
+            }
+        ms_sleep(20);
+    }
+    free(was), free(now), free(last);
+    return same;
+}
+/* the sound into a new instance: 0 taken (it says the very same); 1 not known (it says something else: another way to
+ * write it, or it did not take it; that is no proof of either); -1 certainly not (why): an error of its own that it
+ * did not have before (one it already had, no samples say, is nothing of this sound's) */
+static int restore(inst_t *x, const char *text, int kind, char *why, size_t cap)
+{
+    char e0[160], e1[160];
+    int same;
+    said_error(x, e0);
+    if (kind == INST_K_PARAMS)
+        same = lines_in(x, text, 0);
+    else if (kind == INST_K_STATE)
+        same = state_in(x, text);
+    else {                                               /* its state, then the values that did not come back with it */
+        char *st, *e, *now;
+        const long n = strtol(text, &e, 10);
+        if (strlen(text) < BOTH_AT || e != text + BOTH_AT - 1 || *e != '\n' || n < 1 ||
+            (size_t)n > strlen(text) - BOTH_AT || !(st = strndup(text + BOTH_AT, (size_t)n))) {
+            snprintf(why, cap, "it is damaged");
             return -1;
         }
-        if (call_get(x, "state", was, INST_STATE_MAX + 1) <= 0)
-            was[0] = 0;
-        call_set(x, "state", text);
-        /* a module may load on a thread of its own: until it says what it was given, or something that is not a new
-         * instance's and stays the same (60 ms), at most a second */
-        for (same = t = 0, last[0] = 0; t < 50; t++) {
-            if (call_get(x, "state", now, INST_STATE_MAX + 1) <= 0)
-                now[0] = 0;
-            if ((same = !strcmp(now, text)) || !text[0])
-                break;
-            still = now[0] && !strcmp(now, last) && strcmp(now, was) ? still + 1 : 0;
-            if (still >= 3)
-                break;
-            memcpy(last, now, strlen(now) + 1);
-            /* (one that loads as it renders; never beside another instance of it: skipped while one does, and a
-             * block at a time, so that one never waits longer than a block, at its priority) */
-            for (b = 0; b < 4; b++)
-                if (pthread_mutex_trylock(x->mod->mu) == 0) {
-                    x->api->render_block(x->p, blk, INST_BLOCK);
-                    pthread_mutex_unlock(x->mod->mu);
-                }
-            ms_sleep(20);
-        }
-        free(was), free(now), free(last);
+        same = state_in(x, st);
+        if (same >= 0 && (now = malloc(INST_STATE_MAX + 1))) {
+            const int lines = lines_in(x, text + BOTH_AT + n, 1);
+            same = lines && call_get(x, "state", now, INST_STATE_MAX + 1) > 0 && !strcmp(now, st);
+            free(now);
+        } else
+            same = -1;
+        free(st);
     }
-    return said_error(x, why, cap) ? -1 : !same;
+    if (same < 0) {
+        snprintf(why, cap, "no memory");
+        return -1;
+    }
+    said_error(x, e1);
+    if (e1[0] && strcmp(e0, e1)) {
+        snprintf(why, cap, "its own error after its stored sound: %.100s", e1);
+        return -1;
+    }
+    return !same;
 }
 /* the module in this process: dlopen and its init, once (two instances share them) */
 static int load(inst_mod_t *m, char *err, size_t cap)
@@ -1359,6 +1441,15 @@ static void apply_counts(inst_mod_t *m, int k, long n)   /* a "max_param" answer
     p->def = p->def > p->max ? p->max : p->def < 0 ? 0 : p->def;
     p->lo = 0, p->hi = (float)p->max, p->dec = 0;
 }
+static void probe_note(inst_t *x, int n)                 /* played and let go (a drum machine's last pad now) */
+{
+    const uint8_t on[3] = { 0x90, (uint8_t)n, 100 }, off[3] = { 0x80, (uint8_t)n, 0 };
+    int16_t blk[2 * INST_BLOCK];
+    call_midi(x, on, 3);
+    x->api->render_block(x->p, blk, INST_BLOCK);
+    call_midi(x, off, 3);
+    x->api->render_block(x->p, blk, INST_BLOCK);
+}
 int inst_probe_main(const char *dir, const char *so)
 {
     static inst_mod_t m;
@@ -1370,7 +1461,7 @@ int inst_probe_main(const char *dir, const char *so)
     const uint8_t on[3] = { 0x90, 60, 100 }, off[3] = { 0x80, 60, 0 };
     const char *slash = strrchr(dir, '/');
     char parent[600];
-    int i, k, n0, stable, state_ok = 0, n;
+    int i, k, n0, stable = 0, state_ok = 0, n;
     if (!(g_po = fdopen(3, "w")))
         return 9;
     setrlimit(RLIMIT_CORE, &rl);
@@ -1445,21 +1536,26 @@ int inst_probe_main(const char *dir, const char *so)
         }
     core_view(&m);
     say("stage state\n");
-    /* its sound read, changed, put into the other instance, which must not still say a new instance's */
+    /* its sound read, changed (every parameter that is no chooser and no button: one alone may be the one its state
+     * does not bring back, and then all of the state would be given up), put into the other instance, which must not
+     * still say a new instance's */
     n0 = call_get(&b, "state", s0, INST_STATE_MAX + 1);
     if (n0 == -2)
         say("statebig\n"), state_ok = 1;                 /* (it has one: too long to save as it is now) */
     else if (n0 > 0) {
+        const uint64_t tc = now_ns();
         int changed = 0;
-        for (k = 0; k < m.fx.np && !changed; k++) {
-            if (m.imax[k] < 1 || call_get(&a, m.fx.p[k].key, t, sizeof t) <= 0)
+        for (k = 0; k < m.fx.np && (!changed || now_ns() - tc < 2000000000u); k++) {
+            if ((changed && inst_chooser(&m.fx.p[k])) || m.imax[k] < 1 || call_get(&a, m.fx.p[k].key, t, sizeof t) <= 0)
                 continue;
             i = unwire(&m, k, t);
             if (wire(&m, k, i == 0 ? m.imax[k] : 0, t, sizeof t) < 0)
                 continue;
             call_set(&a, m.fx.p[k].key, t);
-            changed = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && strcmp(s1, s0) != 0;
+            changed = changed || (call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && strcmp(s1, s0) != 0);
         }
+        if (changed)
+            changed = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && strcmp(s1, s0) != 0;
         if (!changed)
             state_ok = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0;   /* (nothing to tell them apart by) */
         if (state_ok || changed) {
@@ -1483,30 +1579,46 @@ int inst_probe_main(const char *dir, const char *so)
     if (b.api->destroy_instance)
         b.api->destroy_instance(b.p);
     say("ok\n");
-    /* the parameters, one at a time: set elsewhere and back; nothing else may have changed ("state", or when that
-     * changes by itself or there is none, every other value). Each timed, the best of two: over 1 ms it is slow.
-     * Right before each one all the others are moved off where they are: a new instance IS its first preset, so a
-     * preset set elsewhere and back would bring everything back and look harmless. A preset among the ones moved sets
-     * some of them again, so a second pass tries the good ones once more without moving the bad ones the first found
-     * (two such parameters cannot hide each other). Only what passed both is said: a sweep cut short says nothing of
-     * the rest, and they have no locks */
-    n0 = state_ok ? call_get(&a, "state", s0, INST_STATE_MAX + 1) : -1;
-    for (i = 0; i < 8; i++)
-        a.api->render_block(a.p, blk, INST_BLOCK);
-    stable = n0 > 0 && call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && !strcmp(s0, s1);
+    /* which parameters may be locked: those that a set, notes, and a set back leave exactly as if nothing had been
+     * (a lock and its free do that, at any step). One at a time, in two ways (far off with the notes 36 and 37, half
+     * way with 60 and 61: a drum machine's pads):
+     *   - it says the value it was given (a button says its old one again: what it did cannot be taken back);
+     *   - while it is elsewhere no other parameter says anything else (else it chooses what they are: a pad, a page);
+     *   - another note is played before it is set back, then the first again: one that is the last played pad's would
+     *     be set back on the other pad, and that shows here;
+     *   - then its own value, every other parameter's, and its "state" are what they were (all of them: a state need
+     *     not have everything in it; what changes by itself or with the notes is left out).
+     * Each timed, the best of its sets: over 1 ms it is slow. Right before each one all the others are moved off where
+     * they are: a new instance IS its first preset, so a preset set elsewhere and back would bring everything back and
+     * look harmless. A preset among the ones moved sets some of them again, so a second pass tries the good ones once
+     * more without moving the bad ones the first found (two such parameters cannot hide each other). Only what passed
+     * both is said: a sweep cut short says nothing of the rest, and they have no locks */
     {
-        static int good[NP];
+        static int good[NP], wild[NP];
         static uint32_t took[NP];
+        static char all[NP][VTEXT];
         const uint64_t t0 = now_ns(), lim = (uint64_t)inst_sweep_ms * 1000000u;
-        int pass;
+        int pass, w;
+        for (w = 0; w < 2; w++) {                        /* what the notes alone change, or time */
+            probe_note(&a, 36 + 24 * w);
+            for (k = 0; k < m.fx.np; k++)
+                if (call_get(&a, m.fx.p[k].key, all[k], VTEXT) <= 0)
+                    all[k][0] = 0;
+            n0 = state_ok ? call_get(&a, "state", s0, INST_STATE_MAX + 1) : -1;
+            probe_note(&a, 37 + 24 * w), probe_note(&a, 36 + 24 * w);
+            for (k = 0; k < m.fx.np; k++) {
+                if (call_get(&a, m.fx.p[k].key, t, VTEXT) <= 0)
+                    t[0] = 0;
+                wild[k] |= strcmp(t, all[k]) != 0;
+            }
+            stable = (w ? stable : 1) && n0 > 0 && call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && !strcmp(s0, s1);
+        }
         for (k = 0; k < m.fx.np; k++)
-            good[k] = 1;
+            good[k] = !wild[k];
         for (pass = 0; pass < 2; pass++)
             for (k = 0; k < m.fx.np && now_ns() - t0 < lim; k++) {   /* (out of time: the rest have no locks) */
-                static char all[NP][VTEXT];
                 char own[VTEXT], v[VTEXT];
-                uint64_t t1, t2;
-                int j, v0, ok = good[k];
+                int j, v0, to, r, ok = good[k];
                 if (ok && (m.imax[k] < 1 || call_get(&a, m.fx.p[k].key, own, sizeof own) <= 0))
                     ok = 0;                              /* (it does not say its value: what would a lock go back to) */
                 for (j = 0; ok && j < m.fx.np; j++) {
@@ -1518,36 +1630,73 @@ int inst_probe_main(const char *dir, const char *so)
                     if (wire(&m, j, (v0 + 1 + m.imax[j] * 3 / 8) % (m.imax[j] + 1), v, sizeof v) >= 0)
                         call_set(&a, m.fx.p[j].key, v);
                 }
-                if (ok && call_get(&a, m.fx.p[k].key, own, sizeof own) <= 0)
-                    ok = 0;                              /* (its own now: another may have moved it) */
-                v0 = ok ? unwire(&m, k, own) : -1;
-                if (ok && wire(&m, k, v0 <= 0 ? m.imax[k] : v0 - 1, v, sizeof v) < 0)
-                    ok = 0;
-                if (ok) {
-                    for (j = 0; !stable && j < m.fx.np; j++)
+                for (w = 0; w < 2 && ok; w++) {
+                    uint64_t t1, t2;
+                    probe_note(&a, 36 + 24 * w);
+                    for (j = 0; j < m.fx.np; j++)
                         if (call_get(&a, m.fx.p[j].key, all[j], VTEXT) <= 0)
                             all[j][0] = 0;
                     if (stable && call_get(&a, "state", s0, INST_STATE_MAX + 1) <= 0)
                         s0[0] = 0;
+                    snprintf(own, sizeof own, "%s", all[k]);
+                    v0 = own[0] ? unwire(&m, k, own) : -1;
+                    to = w == 0 || m.imax[k] < 3 ? (2 * v0 > m.imax[k] ? 0 : m.imax[k]) : (v0 + m.imax[k] / 2) % (m.imax[k] + 1);
+                    if (v0 < 0 || to == v0 || wire(&m, k, to, v, sizeof v) < 0) {
+                        ok = 0;
+                        break;
+                    }
                     t1 = call_set(&a, m.fx.p[k].key, v);
-                    a.api->render_block(a.p, blk, INST_BLOCK);
+                    for (i = 0; i < 2; i++)
+                        a.api->render_block(a.p, blk, INST_BLOCK);
+                    r = call_get(&a, m.fx.p[k].key, t, sizeof t) > 0 ? unwire(&m, k, t) : -1;
+                    ok = r >= 0 && 2 * abs(r - to) <= abs(v0 - to);
+                    for (j = 0; j < m.fx.np && ok; j++) {
+                        if (call_get(&a, m.fx.p[j].key, t, sizeof t) <= 0)
+                            t[0] = 0;
+                        ok = j == k || wild[j] || !strcmp(t, all[j]);
+                    }
+                    probe_note(&a, 37 + 24 * w);
                     t2 = call_set(&a, m.fx.p[k].key, own);
                     took[k] = (uint32_t)((t1 < t2 ? t1 : t2) / 1000u);
-                    a.api->render_block(a.p, blk, INST_BLOCK);
-                    if (stable)
+                    probe_note(&a, 36 + 24 * w);
+                    for (j = 0; j < m.fx.np && ok; j++) {
+                        if (call_get(&a, m.fx.p[j].key, t, sizeof t) <= 0)
+                            t[0] = 0;
+                        ok = wild[j] || !strcmp(t, all[j]);
+                    }
+                    if (stable && ok)
                         ok = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && !strcmp(s0, s1);
-                    else
-                        for (j = 0; j < m.fx.np && ok; j++) {
-                            char x2[VTEXT];
-                            if (call_get(&a, m.fx.p[j].key, x2, VTEXT) <= 0)
-                                x2[0] = 0;
-                            ok = !strcmp(x2, all[j]);
-                        }
                 }
                 good[k] = ok;
                 if (pass || !ok)                         /* (refused at once; good only after both) */
                     say("p %d %d %u\n", k, ok, took[k]);
             }
+        /* does its state bring all of it back? Its good ones moved, its state into a new one, the values compared */
+        if (pass == 2 && now_ns() - t0 < lim && state_ok) {
+            for (k = 0; k < m.fx.np; k++)
+                if (good[k] && !inst_chooser(&m.fx.p[k]) && took[k] <= INST_SLOW_US &&
+                    call_get(&a, m.fx.p[k].key, t, sizeof t) > 0 && (i = unwire(&m, k, t)) >= 0 &&
+                    wire(&m, k, (i + 1 + m.imax[k] / 4) % (m.imax[k] + 1), t, sizeof t) >= 0)
+                    call_set(&a, m.fx.p[k].key, t);
+            for (i = 0; i < 4; i++)
+                a.api->render_block(a.p, blk, INST_BLOCK);
+            if (call_get(&a, "state", s0, INST_STATE_MAX + 1) > 0 && (b.p = b.api->create_instance(dir, NULL)) != NULL) {
+                int lost = 1, j;
+                call_set(&b, "state", s0);
+                for (j = 0; j < 15 && lost; j++) {       /* (up to 300 ms: it may load on a thread of its own) */
+                    for (i = 0; i < 4; i++)
+                        b.api->render_block(b.p, blk, INST_BLOCK);
+                    for (k = lost = 0; k < m.fx.np && !lost; k++) {
+                        char u[VTEXT];
+                        lost = good[k] && !wild[k] && !inst_chooser(&m.fx.p[k]) && call_get(&a, m.fx.p[k].key, t, sizeof t) > 0 &&
+                               call_get(&b, m.fx.p[k].key, u, sizeof u) > 0 && strcmp(t, u);
+                    }
+                    if (lost)
+                        ms_sleep(20);
+                }
+                say("lossy %d\n", lost);
+            }
+        }
     }
     say("end\n");
     _exit(0);                                            /* (its threads may still run: no teardown in this process) */
@@ -1702,6 +1851,8 @@ static int probe(inst_mod_t *m, char *err, size_t cap)
             apply_counts(m, k, v);
         else if (sscanf(line, "state %d", &l) == 1)
             m->state_ok = l == 1;
+        else if (sscanf(line, "lossy %d", &l) == 1)
+            m->lossy = l == 1;
         else if (sscanf(line, "p %d %d %llu", &k, &l, &us) == 3 && k >= 0 && k < m->fx.np) {
             m->back_ok[k] = l == 1;
             m->lock_ok[k] = l == 1 && us <= INST_SLOW_US && !is_slow(m, k) && !inst_chooser(&m->fx.p[k]);
