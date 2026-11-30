@@ -20,9 +20,18 @@
       "userBank2",
       "soundFontIdx",
       "chrome",
-      "howmany"
+      "howmany",
+      "flavor"
      ],
      "params": [
+      {
+       "key": "flavor",
+       "name": "Flavor",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
       {
        "key": "cutoff",
        "name": "Cutoff",
@@ -174,7 +183,8 @@
        "max": 1,
        "default": 0
       }
-     ]
+     ],
+     "list_param": "flavor"
     }
    }
   }

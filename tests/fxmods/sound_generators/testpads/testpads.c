@@ -4,9 +4,10 @@
  * note, then the free: the free would set THAT lane. "lane" picks the lane by itself. "zap" is a button: it says 0
  * again at once, and what it did (a lane's hidden seed, not in its state) cannot be undone. Its state has only
  * "master", so it cannot show any of this. "grade" 1 holds "dense" to 50, and only from its own default (98: no other value);
- * grade 0 does not bring it back (Granny's quality and its density). master is honest: the control */
+ * grade 0 does not bring it back; "wear" says what it was given and goes back, but its state counts its sets (as
+ * the Multisampler's voices adds to its state); (Granny's quality and its density). master is honest: the control */
 #include "../guard.h"
-typedef struct { int busy, ph, on, lane, level[8], shade[8], seed[8], master, dense, grade; } s_t;
+typedef struct { int busy, ph, on, lane, level[8], shade[8], seed[8], master, dense, grade, wear, worn; } s_t;
 static void *create(const char *d, const char *j)
 {
     s_t *s = calloc(1, sizeof *s);
@@ -36,7 +37,9 @@ static void set(void *i, const char *k, const char *v)
     else if (!strcmp(k, "dense")) s->dense = atoi(v);
     else if (!strcmp(k, "grade")) { s->grade = atoi(v); if (s->grade && s->dense == 98) s->dense = 50; }
     else if (!strcmp(k, "zap") && atoi(v)) s->seed[s->lane] = s->seed[s->lane] * 1103515245 + 12345;
-    else if (!strcmp(k, "master") || !strcmp(k, "state")) s->master = atoi(v);
+    else if (!strcmp(k, "wear")) s->wear = atoi(v), s->worn++;
+    else if (!strcmp(k, "state")) sscanf(v, "%d %d", &s->master, &s->worn);
+    else if (!strcmp(k, "master")) s->master = atoi(v);
 }
 static int get(void *i, const char *k, char *b, int n)
 {
@@ -47,7 +50,9 @@ static int get(void *i, const char *k, char *b, int n)
     if (!strcmp(k, "dense")) return snprintf(b, (size_t)n, "%d", s->dense);
     if (!strcmp(k, "grade")) return snprintf(b, (size_t)n, "%d", s->grade);
     if (!strcmp(k, "zap")) return snprintf(b, (size_t)n, "0");
-    if (!strcmp(k, "master") || !strcmp(k, "state")) return snprintf(b, (size_t)n, "%d", s->master);
+    if (!strcmp(k, "wear")) return snprintf(b, (size_t)n, "%d", s->wear);
+    if (!strcmp(k, "state")) return snprintf(b, (size_t)n, "%d %d", s->master, s->worn);
+    if (!strcmp(k, "master")) return snprintf(b, (size_t)n, "%d", s->master);
     return -1;
 }
 static void render(void *i, int16_t *o, int n)

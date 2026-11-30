@@ -747,7 +747,7 @@ static void choosers(void)
 {
     static const char *const YES[] = { "cutoff", "engine" }, *const NO[] = { "PROGRAM", "userBank2", "soundFontIdx", "chrome",
                                                                              "howmany", "vari", "which", "pick", "n_which",
-                                                                             "all_decay", "copy_a_b", "ui_page", "cv_init", "rndpan", "btn" };
+                                                                             "all_decay", "copy_a_b", "ui_page", "cv_init", "rndpan", "btn", "flavor" };
     char err[300];
     int bad, i, k, fooled = 0, refused = 0, n = 0;
     inst_t *x = open_("sw-testfool", NULL, 0, &bad, err);
@@ -769,8 +769,8 @@ static void choosers(void)
             printf("        %s may be locked\n", NO[i]);
     }
     /* (n_which is the one it does not pass any more: it takes no value) */
-    CHECK(n == 15 && fooled == 14, "the probe alone passes every chooser and button but one (%d of %d)", fooled, n);
-    CHECK(refused == 15, "none of them may be locked (%d of %d)", refused, n);
+    CHECK(n == 16 && fooled == 15, "the probe alone passes every chooser and button but one (%d of %d)", fooled, n);
+    CHECK(refused == 16, "none of them may be locked (%d of %d)", refused, n);
     if (x) {
         slot_t s;
         slot_start(&s, x);
@@ -788,14 +788,14 @@ static void pads(void)
     int bad, k, ok = 1;
     inst_t *x = open_("sw-testpads", NULL, 0, &bad, err);
     inst_mod_t *m = mod("sw-testpads");
-    static const char *const NO[5] = { "level", "shade", "lane", "zap", "grade" };
+    static const char *const NO[6] = { "level", "shade", "lane", "zap", "grade", "wear" };
     CHECK(x && m->lock_ok[par(m, "master")] && m->lock_ok[par(m, "dense")], "the control: a pad machine's honest master may be locked %s", err);
-    for (k = 0; k < 5; k++) {
+    for (k = 0; k < 6; k++) {
         ok &= !m->lock_ok[par(m, NO[k])] && !inst_chooser(&m->fx.p[par(m, NO[k])]);
         if (m->lock_ok[par(m, NO[k])])
             printf("        %s may be locked\n", NO[k]);
     }
-    CHECK(ok, "the last played pad's values, the pad's picker, a button, one that holds another to a limit only at its default: none may be locked, by the probe alone (not their names)");
+    CHECK(ok, "the last played pad's values, the pad's picker, a button, one that holds another to a limit only at its default, one only its state shows: none may be locked, by the probe alone (not their names)");
     if (x)
         inst_close(x, NULL);
 }
@@ -808,10 +808,14 @@ static void lossy(void)
     uint8_t *img = NULL, old[200];
     int16_t blk[2 * INST_BLOCK];
     long n;
-    inst_t *x = must(open_("sw-testlossy", NULL, 0, &bad, err), err);
+    static const char *const OTHER[3] = { "sw-testpads", "sw-testpoly", "sw-testsine" };
+    inst_t *x;
     inst_mod_t *m = mod("sw-testlossy");
+    for (kind = 0; kind < 3; kind++)                     /* (probed: only then does it say anything) */
+        inst_close(must(open_(OTHER[kind], NULL, 0, &bad, err), err), NULL);
+    x = must(open_("sw-testlossy", NULL, 0, &bad, err), err);
     /* (testpads' state has only its master: its dense, which may be locked, is lost too) */
-    CHECK(m->lossy && mod("sw-testpads")->lossy && !mod("sw-testpoly")->lossy && !mod("sw-testsine")->lossy,
+    CHECK(mod("sw-testpoly")->probed == 1 && mod("sw-testsine")->probed == 1 && m->lossy && mod("sw-testpads")->lossy && !mod("sw-testpoly")->lossy && !mod("sw-testsine")->lossy,
           "a state that loses a value is found; others' do not");
     inst_set(x, par(m, "volume"), 56), inst_set(x, par(m, "tone"), 33);
     inst_render(x, blk);
@@ -1325,8 +1329,12 @@ static void stresses(void)
 }
 #endif
 
+/* (the checks of the protections taken out, one at a time, run only their own parts: INST_ONLY="order,slow". The suite
+ * never sets it) */
+#define RUN(n) if (!only || strstr(only, n))
 int main(int argc, char **argv)
 {
+    const char *only = getenv("INST_ONLY");
     char tmp[] = "/tmp/insttestXXXXXX";
     if (argc == 4 && !strcmp(argv[1], "--inst-probe"))   /* (inst.c's probe runs this program) */
         return inst_probe_main(argv[2], argv[3]);
@@ -1334,15 +1342,15 @@ int main(int argc, char **argv)
         return replaced(argv[2]);
     if (!mkdtemp(tmp))
         return 2;
-    printf("inst_test\n");
+    printf("inst_test%s%s\n", only ? ", only: " : "", only ? only : "");
     counter();
     scan(tmp);
-    refusals();
-    choosers();
-    pads();
-    ends(tmp);
+    RUN("refusals") refusals();
+    RUN("choosers") choosers();
+    RUN("pads") pads();
+    RUN("ends") ends(tmp);
 #ifdef __linux__
-    {
+    RUN("ends") {
         char c[1400];
         /* (copied from the process: its path may already say " (deleted)", right after it was linked on a shared
          * folder, which is the very case) */
@@ -1351,17 +1359,17 @@ int main(int argc, char **argv)
         CHECK(system(c) == 0, "a probe still runs when this program's own file was replaced (an update)");
     }
 #endif
-    playing();
-    saved();
-    order();
-    lossy();
-    slow();
-    sweep();
+    RUN("playing") playing();
+    RUN("saved") saved();
+    RUN("order") order();
+    RUN("lossy") lossy();
+    RUN("slow") slow();
+    RUN("sweep") sweep();
 #ifndef OLD_INST
-    stresses();
+    RUN("stress") stresses();
 #endif
-    pairs();
-    races();
+    RUN("pairs") pairs();
+    RUN("races") races();
     inst_log_flush();
     inst_lib_free(L);
     printf("inst_test: %d checks, %d failed\n", g_n, g_fail);

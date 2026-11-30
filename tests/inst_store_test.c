@@ -100,6 +100,8 @@ int __wrap_fsync(int fd)
     struct stat st;
     if (T_on && T_full >= 0 && (T_mode & 4) && G->steps >= T_full && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
         G->hit++;
+        if (ftruncate(fd, (off_t)(st.st_size / 2)))      /* (what was not synced is not on the disk) */
+            _exit(6);
         errno = ENOSPC;
         return -1;
     }
@@ -640,6 +642,9 @@ static void judge(const op_t *o, const dump_t *was, const dump_t *want, char *wh
         if (!f || f->n != e->n || memcmp(f->b, e->b, e->n))
             snprintf(why, cap, "%s is neither kept nor in place", n);
     }
+    /* a save: the old project file still has the sounds it names */
+    if (!why[0] && o->op == o_save && (d = differ(now, was, o->pre, NULL) ? NULL : differ(now, was, o->also, NULL)))
+        snprintf(why, cap, "the old project is there without its %s", d);
     /* a cut that was done: the buffer is that project, whole (its three copies) */
     if (!why[0] && o->op == o_cut && all_new) {
         static const char *const F[] = { "fw1.bin", "fw1.json", "fw2.bin", "fw2.json", "fw2.mem" };
@@ -660,6 +665,9 @@ static void every_step(void)
     int k, f;
     for (k = 0; k < NOPS; k++) {
         const op_t *o = &OPS[k];
+        const char *which = getenv("INST_OP");
+        if (which && !strstr(o->name, which))
+            continue;
         dump_t *was, *want;
         char why[300] = "", first[400] = "";
         int steps, i, bad = 0, old = 0, r, hits = 0, fbad = 0, fulls = 0;
@@ -842,6 +850,15 @@ static void t_states(void)                                /* a state in the wron
     j = mk(J_STATE_SAVE, "felucca", 5), setb(j, fw("felucca", 5)), j->text = strdup(js("felucca")), st_job_free(job(j));
     CHECK(is(P("states/felucca/state-05.bin"), fw("felucca", 5)) && kept(P("states/felucca/state-05.bin"), 1, inst("sw-testsine", 65000), "felucca", NULL),
           "a state saved over it: kept first (never loaded in this run)");
+    put_img(P("states/felucca/state-07.bin"), inst("sw-testsine", 65000), "felucca", NULL);
+    st_job_free(job(mk(J_STATE_COPY, "felucca", 7)));
+    j = mk(J_STATE_PASTE, "felucca", 0), j->value = 1, j->obj = &OBJ, j->text = strdup(js("felucca")), r = job(j);
+    CHECK(!r->ok && !r->data && !r->ptr, "an instrument's image copied from a firmware's states: not pasted into its project");
+    st_job_free(r);
+    st_job_free(job(mk(J_STATE_COPY, "felucca", 3)));
+    j = mk(J_STATE_PASTE, "felucca", 0), j->value = 1, j->obj = &OBJ, j->text = strdup(js("felucca")), r = job(j);
+    CHECK(r->ok && r->data && r->ptr, "the control: its own is");
+    st_job_free(r);
     st_job_free(job(mk(J_STATE_DELETE, "sw-testsine", 5)));
     CHECK(!exists(P("states/sw-testsine/state-05.bin")) && kept(P("states/sw-testsine/state-05.bin"), 1, fw("felucca", 65), "sw-testsine", NULL),
           "one deleted: kept too");
@@ -978,10 +995,13 @@ static void t_unread(void)                                /* there, and not read
     w(c2, ff, fw("felucca", 7), "felucca", 1);
     CHECK(is(c2, fw("felucca", 7)) && kept(c2, 1, fw("felucca", 12), "felucca", "mem of 12") && kept(ff, 1, fw("felucca", 90), "felucca", NULL),
           ".. and its save keeps the copy, its .json and .mem, and the last memory");
-    T_rd = "project-01.fw1.bin";                          /* (still not readable as it is written over: a link reads nothing) */
-    w(c1, NULL, inst("sw-testsine", 8), "sw-testsine", 1);
+    w(c1, NULL, inst("sw-testsine", 8), "sw-testsine", 1);   /* (readable again by now, and a sound of its own) */
+    CHECK(is(c1, inst("sw-testsine", 8)) && kept(c1, 1, inst("sw-testsine", 11000), "sw-testsine", NULL),
+          "the instrument's copy that could not be read for a moment is kept too");
+    T_rd = "project-01.fw1.bin";                          /* (not readable as it is written over: a link reads nothing) */
+    w(c1, NULL, inst("sw-testsine", 9), "sw-testsine", 1);
     T_rd = "";
-    CHECK(is(c1, inst("sw-testsine", 8)) && kept(c1, 1, inst("sw-testsine", 11000), "sw-testsine", NULL), "one that cannot be read even then is kept all the same");
+    CHECK(is(c1, inst("sw-testsine", 9)) && kept(c1, 2, inst("sw-testsine", 8), "sw-testsine", NULL), "one that cannot be read even then is kept all the same");
     G->hit = 0;
     T_rd = "sw-testsine/flash.bin", r = hand("sw-testsine"), T_rd = "";
     CHECK(G->hit > 0 && r->ptr && r->ok == 2 && strstr(r->memwhy, "read"), "by hand, flash.bin not readable: fresh (%s)", r->memwhy);
@@ -1006,6 +1026,38 @@ static void t_unread(void)                                /* there, and not read
     T_rd = "project-02.rfmmove", r = job(j), T_rd = "";
     CHECK(G->hit > 0 && r->err[0] && !exists(P("move/projects/move-project-03.rfmmove")) && !exists(P(PR(3, "fw1.bin"))), ".. nor duplicated (%s)", r->err);
     st_job_free(r);
+}
+/* by hand, in a run of its own (nothing else has marked its flash.bin): not readable for a moment; not sure */
+static void t_hand_unread(void)
+{
+    const char *fs = P("states/sw-testsine/flash.bin");
+    st_job_t *r;
+    G->hit = 0;
+    T_rd = "sw-testsine/flash.bin", r = hand("sw-testsine"), T_rd = "";
+    CHECK(G->hit > 0 && r->ptr && r->ok == 2, "by hand, its flash.bin not readable for a moment: fresh");
+    INST_CLOSE_NOW(r), st_job_free(r);
+    w(fs, NULL, inst("sw-testsine", 9), "sw-testsine", 0);
+    CHECK(is(fs, inst("sw-testsine", 9)) && kept(fs, 1, inst("sw-testsine", 90000), "sw-testsine", NULL), ".. its save keeps it");
+}
+static void x_hand_unsure(void)
+{
+    static const char T[] = "{\"level\":0.25,\"tone\":0,\"wave\":2,\"preset\":0,\"slowp\":0}";
+    img_t m;
+    m.b = malloc(400), m.n = inst_img_make(m.b, "sw-testsine", INST_K_STATE, T, (uint32_t)strlen(T));
+    put_img(P("states/sw-testsine/flash.bin"), m, "sw-testsine", NULL);
+}
+static void t_hand_unsure(void)
+{
+    const char *fs = P("states/sw-testsine/flash.bin");
+    size_t n;
+    img_t m;
+    st_job_t *r;
+    m.b = get(fs, &n), m.n = n;
+    r = hand("sw-testsine");
+    CHECK(r->ptr && r->ok == 1 && r->memwhy[0], "by hand, a flash.bin it says another way: it plays (%s)", r->memwhy);
+    INST_CLOSE_NOW(r), st_job_free(r);
+    w(fs, NULL, inst("sw-testsine", 9), "sw-testsine", 0);
+    CHECK(is(fs, inst("sw-testsine", 9)) && kept(fs, 1, m, "sw-testsine", NULL), ".. its save keeps it");
 }
 static void t_kept(void)                                  /* the kept ones themselves */
 {
@@ -1046,6 +1098,29 @@ static void t_kept(void)                                  /* the kept ones thems
           ".. still marked: the next ones that differ are");
 }
 
+/* (the checks of the protections taken out run only their own parts: INST_ONLY="t_bad,steps", INST_OP="cut" the
+ * operations whose name has it. The suite sets neither) */
+static int want(const char *t) { const char *o = getenv("INST_ONLY"); return !o || strstr(o, t); }
+/* no firmware has an instrument's id: not listed, not installed (the control: the same one with another id) */
+static void t_ids(void)
+{
+    static st_fw_t f[ST_FW_MAX];
+    static const char *const ID[2] = { "sw-bad", "good" };
+    char t[300];
+    int i, n, bad = 0, good = 0;
+    for (i = 0; i < 2; i++) {
+        snprintf(t, sizeof t, "{\"manifest\":{\"id\":\"%s\",\"name\":\"%s\",\"version\":\"1\"}}", ID[i], ID[i]);
+        puts_(P("firmwares/%s-1.json", ID[i]), t), puts_(P("firmwares/%s-1.rfm1m", ID[i]), "x");
+        puts_(P(".in/%s-2.json", ID[i]), t), puts_(P(".in/%s-2.rfm1m", ID[i]), "x");
+    }
+    n = st_fw_scan(f, ST_FW_MAX);
+    for (i = 0; i < n; i++)
+        bad += !strcmp(f[i].id, "sw-bad"), good += !strcmp(f[i].id, "good");
+    CHECK(good == 1 && bad == 0, "a firmware with an instrument's id is not listed, one without is (%d, %d)", good, bad);
+    st_fw_install_bundled(P(".in"));
+    CHECK(!exists(P("firmwares/sw-bad-2.json")) && exists(P("firmwares/good-2.json")), ".. nor installed");
+}
+
 int main(int argc, char **argv)
 {
     char tmp[] = "/tmp/inststore.XXXXXX", err[300];
@@ -1069,17 +1144,34 @@ int main(int argc, char **argv)
     }
     N1 = blob(B1, "sw-testsine", "felucca", "", 101), N2 = blob(B2, "sw-testsine", "", "ripple", 102);
     N3 = blob(B3, "sw-testpars", "felucca", "", 103);
-    sub(t_normal, NULL);
-    sub(t_fw_finds_inst, x_instcopy);
-    sub(t_hand, x_flashes);
-    sub(t_states, x_flashes);
-    sub(t_writes, x_wrong);
-    sub(t_json, x_json);
-    sub(t_bad, x_bad);
-    sub(t_unsure, x_unsure);
-    sub(t_unread, NULL);
-    sub(t_kept, NULL);
-    every_step();
+    if (want("t_normal"))
+        sub(t_normal, NULL);
+    if (want("t_fw_finds_inst"))
+        sub(t_fw_finds_inst, x_instcopy);
+    if (want("t_hand"))
+        sub(t_hand, x_flashes);
+    if (want("t_states"))
+        sub(t_states, x_flashes);
+    if (want("t_writes"))
+        sub(t_writes, x_wrong);
+    if (want("t_json"))
+        sub(t_json, x_json);
+    if (want("t_bad"))
+        sub(t_bad, x_bad);
+    if (want("t_unsure"))
+        sub(t_unsure, x_unsure);
+    if (want("t_unread"))
+        sub(t_unread, NULL);
+    if (want("t_hand_unread"))
+        sub(t_hand_unread, NULL);
+    if (want("t_hand_unsure"))
+        sub(t_hand_unsure, x_hand_unsure);
+    if (want("t_kept"))
+        sub(t_kept, NULL);
+    if (want("t_ids"))
+        sub(t_ids, NULL);
+    if (want("steps"))
+        every_step();
     printf("inst_store_test: %d checks, %d failed\n", G->n, G->fail);
     return G->fail ? 1 : 0;
 }

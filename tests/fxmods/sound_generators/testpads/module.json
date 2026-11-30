@@ -18,7 +18,8 @@
       "zap",
       "master",
       "dense",
-      "grade"
+      "grade",
+      "wear"
      ],
      "params": [
       {
@@ -75,6 +76,14 @@
        "type": "int",
        "min": 0,
        "max": 1,
+       "default": 0
+      },
+      {
+       "key": "wear",
+       "name": "Wear",
+       "type": "int",
+       "min": 0,
+       "max": 100,
        "default": 0
       }
      ]

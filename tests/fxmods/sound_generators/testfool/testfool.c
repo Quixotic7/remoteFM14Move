@@ -5,7 +5,7 @@
 #include "../guard.h"
 static const char *const KEYS[] = { "cutoff", "engine", "PROGRAM", "userBank2", "soundFontIdx", "chrome", "which", "pick",
                                     "howmany", "vari", "n_which",
-                                    "all_decay", "copy_a_b", "ui_page", "cv_init", "rndpan", "btn" };
+                                    "all_decay", "copy_a_b", "ui_page", "cv_init", "rndpan", "btn", "flavor" };
 #define NK ((int)(sizeof KEYS / sizeof KEYS[0]))
 typedef struct { int busy, ph, on, v[24]; } s_t;
 static void *create(const char *d, const char *j) { (void)d, (void)j; return calloc(1, sizeof(s_t)); }
