@@ -39,17 +39,21 @@ static struct {
     host_api_v1_t api;
     void *tail[16];
 } g_host;
+void fx_host_clock(struct host_api_v1 *h)
+{
+    h->api_version = 1;
+    h->sample_rate = 44100;
+    h->frames_per_block = 128;
+    h->get_clock_status = h_clock;
+    h->get_bpm = h_bpm;
+    h->get_beat_position = h_beat;
+}
 static void host_init(void)
 {
     if (g_host.api.api_version)
         return;
-    g_host.api.api_version = 1;
-    g_host.api.sample_rate = 44100;
-    g_host.api.frames_per_block = 128;
+    fx_host_clock(&g_host.api);
     g_host.api.log = h_log;
-    g_host.api.get_clock_status = h_clock;
-    g_host.api.get_bpm = h_bpm;
-    g_host.api.get_beat_position = h_beat;
 }
 void fx_clock(float bpm, int running, double beat) { g_bpm = bpm > 0 ? bpm : 120.0f, g_running = running, g_beat = beat; }
 
@@ -61,7 +65,7 @@ static uint64_t now_ns(void)
 }
 
 /* ------------------------------------------------------------------ module.json --- */
-static char *read_all(const char *path)
+char *fx_read_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
     long n;
@@ -259,6 +263,8 @@ static int param_parse(fx_param_t *p, const char *h, const char *c, const char *
     vnum(fld(h, c, "step"), &p->step);
     if (p->step < 0)
         p->step = 0;
+    if (kind == FX_INST)
+        fstr(h, c, "max_param", p->maxp, sizeof p->maxp);
     fstr(h, c, "unit", p->unit, sizeof p->unit);
     fstr(h, c, "display_format", fmt, sizeof fmt);
     if (fstr(h, c, "short_name", p->sname, sizeof p->sname) || !p->sname[0])
@@ -473,25 +479,63 @@ static void plan_level(plan_t *P, const char *lname, int depth)
             cell[n++] = idx;
     }
 #undef SELECTOR
+    if (P->kind == FX_INST && sel[0][0] && n < (int)(sizeof cell / sizeof cell[0])) {
+        /* (an instrument's preset list: a whole number, as many as its count_param says) */
+        const int had = P->m->np, idx = intern(P, sel[0], by_key(P->chain, sel[0]) ? NULL : "{\"type\":\"int\",\"name\":\"Preset\"}");
+        if (idx >= 0) {
+            if (idx == had && !P->m->p[idx].maxp[0])
+                cpy(P->m->p[idx].maxp, sizeof P->m->p[idx].maxp, sel[1]);
+            for (i = 0; i < n && cell[i] != idx; i++)
+                ;
+            if (i == n)
+                cell[n++] = idx;
+        }
+    }
     add_pages(P->m, name, cell, n);
     for (i = 0; i < nlinks; i++)
         plan_level(P, links[i], depth + 1);
 }
-/* the module's params and pages from its module.json */
-static void plan(fx_mod_t *m, const char *json, int kind)
+/* the module's params and pages: from its module.json, or (an instrument's) from what the module itself says */
+static void plan_parts(fx_mod_t *m, const char *h, const char *chain, int kind);
+void fx_plan(fx_mod_t *m, const char *json, int kind)
 {
-    const char *caps = mj_find(json, "capabilities"), *h, *e, *it;
+    const char *caps = mj_find(json, "capabilities"), *h, *chain;
+    chain = caps ? mj_find(caps, "chain_params") : NULL;
+    h = caps ? mj_find(caps, "ui_hierarchy") : NULL;
+    if (!h)
+        h = mj_find(json, "ui_hierarchy");
+    plan_parts(m, h, chain, kind);
+}
+void fx_plan_text(fx_mod_t *m, const char *hier, const char *chain, int kind)
+{
+    while (hier && *hier && isspace((unsigned char)*hier))
+        hier++;
+    while (chain && *chain && isspace((unsigned char)*chain))
+        chain++;
+    plan_parts(m, hier, chain, kind);
+}
+void fx_plan_free(fx_mod_t *m)
+{
+    int k, j;
+    for (k = 0; k < m->np; k++) {
+        for (j = 0; j < m->p[k].nopt; j++)
+            free(m->p[k].opt[j]);
+        free(m->p[k].opt);
+    }
+    free(m->p);
+    m->p = NULL, m->np = m->npg = 0;
+}
+static void plan_parts(fx_mod_t *m, const char *h, const char *chain, int kind)
+{
+    const char *e, *it;
     plan_t *P = calloc(1, sizeof *P);
     m->p = calloc(FX_MAX_PARAMS, sizeof *m->p);
     if (!P || !m->p)
         abort();
     P->m = m, P->kind = kind;
-    P->chain = caps ? mj_find(caps, "chain_params") : NULL;
+    P->chain = chain;
     if (P->chain && *P->chain != '[')
         P->chain = NULL;
-    h = caps ? mj_find(caps, "ui_hierarchy") : NULL;
-    if (!h)
-        h = mj_find(json, "ui_hierarchy");
     P->levels = h && *h == '{' ? mj_find(h, "levels") : NULL;
     if (P->levels && *P->levels == '{')
         plan_level(P, "root", 0);
@@ -543,7 +587,7 @@ static void scan_kind(fx_lib_t *L, const char *root, int kind)
         m->kind = kind;
         snprintf(m->dir, sizeof m->dir, "%s/%s", d, de->d_name);
         snprintf(p, sizeof p, "%s/module.json", m->dir);
-        if (!(json = read_all(p)))
+        if (!(json = fx_read_file(p)))
             continue;
         if (mj_string(json, "id", m->id, sizeof m->id) || !m->id[0])
             snprintf(m->id, sizeof m->id, "%s", de->d_name);
@@ -574,7 +618,7 @@ static void scan_kind(fx_lib_t *L, const char *root, int kind)
             free(json);
             continue;
         }
-        plan(m, json, kind);
+        fx_plan(m, json, kind);
         free(json);
         L->n[kind]++;
     }

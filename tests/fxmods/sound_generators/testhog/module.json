@@ -1,0 +1,10 @@
+{
+ "id": "testhog",
+ "name": "Hog Test",
+ "abbrev": "HO",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "capabilities": {
+  "component_type": "sound_generator"
+ }
+}

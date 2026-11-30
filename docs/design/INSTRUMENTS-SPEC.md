@@ -229,6 +229,12 @@ thread, so a module's static scratch is safe there.
 Notes while the worker has it: new notes are dropped, note-offs and everything else are kept and given before the next
 block; if they do not fit, every note it holds is let go, the pedal up.
 
+**Beside the looper branch's boot thread** (host 61c7f51, merged later by the coordinator): a slot's `fw_t` may be in
+use on `rfm1-boot` while its `on` is 0, so nothing here reads `SL[s].fw` with `on` 0 (an instrument's slot always has
+`on` 0); an instrument's MIDI branches off before `slot_midi`'s own check. What a slot holds changes only in
+`do_deferred` or `do_results` (a "Too busy" found in `housekeeping` is queued as a deferred action). `render_block` may
+run inside `slot_boot`: `slot_unload` clears `SL[s].in` before any block can be rendered.
+
 **The sound on disk** keeps the stores' file names and their .json (its `id`). The `.bin` is `RFM1INST`, a version,
 a kind (1 the module's state text, 2 its parameters as `key=value` lines), the id (32 bytes), the length, an FNV-1a, the
 text. A firmware is never given bytes that start with that, an instrument never bytes that do not, or another id's.

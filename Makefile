@@ -177,13 +177,13 @@ FW_DEV_OUT := $(patsubst build/in-dev/%.rfm1,build/fw-dev/%.rfm1m,$(wildcard bui
 
 # rfm1cs-abletonmove (its core, session and store) and Move Remote's client half it uses (mr_decode, the 1-bit
 # graphics); the font is Move Remote's device copy (the same file)
-CS_SRC := $(addprefix $(CS)/src/,move.c screen.c v2.c seq.c seq_ui.c project.c projfw.c fw.c session.c store.c speech.c takeover.c engine.c sampler.c kit.c looper.c) \
+CS_SRC := $(addprefix $(CS)/src/,move.c screen.c v2.c seq.c seq_ui.c project.c projfw.c fw.c session.c store.c speech.c takeover.c engine.c sampler.c kit.c looper.c instr.c) \
           $(CS)/third_party/moveremote/host/mr_client.c $(CS)/third_party/moveremote/host/mr_gfx.c
 CS_INC := -I$(CS)/include -I$(CS)/third_party/moveremote/include
 MR_SRC := $(MR)/device/mr_core.c $(MR)/device/mr_ws.c $(MR)/common/font5x7.c
 HOST_SRC := src/main.c src/update.c src/gz.c src/engine.c src/fwrt.c src/memsnap.c src/wav.c src/fsvc.c src/storage.c src/projmem.c src/catalog.c src/sha256.c src/web.c src/files.c src/mdns.c src/minijson.c \
             src/fx.c src/https.c src/catsig.c src/ed25519.c src/fm1link.c src/announce.c src/midiout.c src/listen.c \
-            src/fmwords.c src/fmreader.c src/recorder.c src/takes.c src/kit.c src/looper.c
+            src/fmwords.c src/fmreader.c src/recorder.c src/takes.c src/kit.c src/looper.c src/inst.c
 # the FM-1 on USB-A (src/fm1link.c): libremotefm1's portable core (MPL-2.0) from RemoteFM1; the simulator's host also
 # gets its fake unit (src/fm1sim.c, --fake-fm1)
 RF := third_party/RemoteFM1
@@ -336,7 +336,14 @@ FXM := build/fxmods
 FXM_SO := $(FXM)/midi_fx/arp/dsp.so $(FXM)/midi_fx/chord/dsp.so $(FXM)/audio_fx/freeverb/freeverb.so \
           $(FXM)/audio_fx/crashfx/crashfx.so $(FXM)/audio_fx/hogfx/hogfx.so \
           $(FXM)/audio_fx/slowfx/slowfx.so $(FXM)/audio_fx/pagesfx/pagesfx.so
-in-fxmods: $(FXM_SO)
+# (and Schwung instruments of our own, tests/fxmods/sound_generators: what each one is for is in its source)
+FXM_SG := $(patsubst %,$(FXM)/sound_generators/%/dsp.so,testsine testcrash testhang testhog testbare testpars testdyn)
+in-fxmods: $(FXM_SO) $(FXM_SG)
+$(FXM)/sound_generators/%/dsp.so: tests/fxmods/sound_generators/%/*.c tests/fxmods/sound_generators/%/module.json \
+                                  tests/fxmods/sound_generators/guard.h
+	mkdir -p $(dir $@)
+	cp tests/fxmods/sound_generators/$*/module.json $(dir $@)
+	$(CC) -O2 -g -shared -fPIC -w -I$(SW) -o $@ tests/fxmods/sound_generators/$*/$*.c -lm
 $(FXM)/midi_fx/%/dsp.so: tests/fxmods/midi_fx/%/dsp/*.c tests/fxmods/midi_fx/%/module.json
 	mkdir -p $(dir $@)
 	cp tests/fxmods/midi_fx/$*/module.json $(dir $@)

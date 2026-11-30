@@ -35,6 +35,7 @@
 #include "rfm1cs/move.h"
 
 #define FX_KINDS 2              /* RFM_MOVE_FX_MIDI 0, RFM_MOVE_FX_AUDIO 1 */
+#define FX_INST 2               /* (inst.c) fx_plan's kind for an instrument: its preset lists too */
 #define FX_MAX_MODS 64          /* modules of a kind listed */
 #define FX_MAX_PARAMS RFM_MOVE_FX_PARAMS   /* parameters of a module kept (128) */
 #define FX_MAX_PAGES RFM_MOVE_FX_PAGES     /* its pages (16) */
@@ -51,6 +52,8 @@ typedef struct {
     char **opt;
     float lo, hi;               /* the value's reading: 0..127 shows as lo..hi (lo == hi: as 0..127) */
     int dec;                    /* .. with this many decimals */
+    char maxp[48];              /* (FX_INST) the key whose value is how many there are ("max_param", a preset list's
+                                 * count_param), "" none */
 } fx_param_t;
 typedef struct {
     char name[32];              /* the level's name, "Name 2" for its second page */
@@ -95,6 +98,16 @@ int fx_wire(const fx_param_t *p, int v, char *s, size_t cap);
 /* a parameter's name in about 5 characters, as Schwung's knob grid squeezes it (per-word mnemonics, then initials
  * and the last word, trailing numbers kept, then cut) */
 void fx_abbrev(const char *name, char *out, size_t cap);
+
+/* ---- shared with inst.c (Schwung's sound generators): the same module.json, the same plan */
+/* m's p / np, pg / npg from a module's JSON (kind FX_INST, or an FX's); fx_plan_text: from the texts a module itself
+ * answers (its "ui_hierarchy" and "chain_params"; either may be NULL). Free with fx_plan_free */
+void fx_plan(fx_mod_t *m, const char *json, int kind);
+void fx_plan_text(fx_mod_t *m, const char *hier, const char *chain, int kind);
+void fx_plan_free(fx_mod_t *m);
+char *fx_read_file(const char *path);                    /* malloc'd, NUL-ended, at most 1 MB; NULL none */
+struct host_api_v1;
+void fx_host_clock(struct host_api_v1 *h);               /* the version, the sizes, the clock and tempo the FX get */
 
 typedef struct fx_inst fx_inst_t;
 /* (the storage thread) the probe, then dlopen, init and create_instance; NULL with err */

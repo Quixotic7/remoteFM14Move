@@ -1,0 +1,10 @@
+{
+ "id": "testcrash",
+ "name": "Crash Test",
+ "abbrev": "CR",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "capabilities": {
+  "component_type": "sound_generator"
+ }
+}

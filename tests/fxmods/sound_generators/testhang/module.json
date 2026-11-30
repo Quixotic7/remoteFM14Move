@@ -1,0 +1,10 @@
+{
+ "id": "testhang",
+ "name": "Hang Test",
+ "abbrev": "HG",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "capabilities": {
+  "component_type": "sound_generator"
+ }
+}

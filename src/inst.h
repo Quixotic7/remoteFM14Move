@@ -1,0 +1,125 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Schwung instruments (its "sound generators") on the firmware slots: docs/design/INSTRUMENTS-SPEC.md (its section 6:
+ * the decisions), README "Instruments".
+ *
+ *   <modules>/sound_generators/<id>/module.json + its dsp ("dsp", else dsp.so): move_plugin_init_v2 ->
+ *   plugin_api_v2_t (on_midi, set_param, get_param, render_block: int16 stereo, always 128 frames)
+ *
+ * The headers are Schwung's own (third_party/schwung-api, MIT); the parameters and pages are planned as the FX's are
+ * (fx.c fx_plan), plus an instrument's preset lists. An id is "sw-" and the module's.
+ *
+ * ONE OWNER AT A TIME. Every call into an instance is made by its owner, and there is one:
+ *   - the storage thread (SCHED_OTHER) while it is made (inst_open: the probe, dlopen, the module's init once a module,
+ *     create_instance, the restore) and after it was given up (inst_close: the last save, destroy_instance);
+ *   - the slot's render thread in between (inst_render; inst_turn, the state read: a turn of that same thread);
+ *   - the instance's worker while it makes a slow set_param: the render thread hands it over with one atomic word
+ *     (inst_t owner) and does not enter until it is handed back; meanwhile the slot is silent.
+ * The engine's thread never calls a module. It only fills the instance's queue (inst_midi, inst_set, inst_lock,
+ * inst_free) and reads results, always between two blocks: the render threads' go / done words order that.
+ * Two instances of one module never render at the same time (a mutex a module, taken on render threads only): Schwung
+ * has one audio thread, so a module may keep scratch memory it shares.
+ *
+ * A module is tried first in a child process (remotefm1-host --inst-probe DIR SO): a crash, a hang or a failure there
+ * refuses it for this run. A crash later still takes the host down, as any plug-in would. */
+#ifndef RFM14_INST_H
+#define RFM14_INST_H
+#include <stddef.h>
+#include <stdint.h>
+
+#include "fx.h"
+#include "rfm1cs/move.h"
+
+#define INST_MAX 64                 /* instruments listed */
+#define INST_BLOCK 128
+#define INST_STATE_MAX (256 * 1024) /* a saved sound's text; a longer one is refused, the stored one kept */
+#define INST_HDR 56                 /* the .bin's header (inst_img_*) */
+#define INST_SLOW_US 1000           /* a set_param that took longer is slow from then on (this run) */
+#define INST_BUDGET 600             /* a whole slot's budget, permille of a core (--inst-budget): over it two seconds
+                                     * running it is refused, as an FX is ("Too busy"). 60 %: a slot has a render
+                                     * thread of its own, but three share three cores with the mix, the kit, the loops
+                                     * and the FX, and a block at 60 % has 1.1 ms left */
+
+typedef struct inst_mod {
+    char id[RFM_MOVE_FW_ID_MAX];    /* "sw-plaits" */
+    char mid[RFM_MOVE_FW_ID_MAX], name[48], abbrev[4], version[24], desc[512];
+    fx_mod_t fx;                    /* its dir, so, parameters and pages (FX_INST) */
+    int imax[FX_MAX_PARAMS];        /* each parameter's values: 0..imax */
+    /* the core's view (rfm_move_inst_module): complete and fixed once probed */
+    rfm_move_fx_module_t core;
+    rfm_move_fx_param_t *cpar;
+    rfm_move_fx_page_t cpg[FX_MAX_PAGES];
+    /* (the storage thread's) the probe: 0 not yet, 1 passed, -1 refused (why) */
+    int probed;
+    char why[200];
+    int state_ok;                   /* its "state" can be read and set back; 0: its parameters are saved instead */
+    long need_kb;                   /* the memory its first instance took in the probe */
+    uint8_t lock_ok[FX_MAX_PARAMS]; /* the probe: set elsewhere and back, nothing else changed */
+    uint8_t slow[FX_MAX_PARAMS];    /* slow (atomic bytes: render threads set them, every thread reads them) */
+    void *dl, *api;                 /* loaded once, kept (a module may have threads and exit hooks) */
+    void *mu;                       /* (pthread_mutex_t) one render at a time */
+} inst_mod_t;
+
+typedef struct {
+    inst_mod_t mod[INST_MAX];       /* A-Z by name */
+    int n;
+} inst_lib_t;
+
+/* 1: the id is an instrument's ("sw-..."); a firmware's id never is (catalog.c, storage.c refuse one) */
+int inst_id(const char *id);
+/* the modules under dir/sound_generators, A-Z; never NULL */
+inst_lib_t *inst_scan(const char *dir);
+inst_mod_t *inst_find(inst_lib_t *lib, const char *id);
+void inst_lib_free(inst_lib_t *lib);
+
+/* ---- a saved sound: "RFM1INST", u32 version 1, u32 kind, the id (32, NUL padded), u32 length, u32 FNV-1a of the text,
+ * the text (kind 1: the module's "state"; 2: its parameters, "key=value" lines). A firmware's image never starts so */
+enum { INST_K_STATE = 1, INST_K_PARAMS = 2 };
+int inst_img_is(const uint8_t *b, size_t n);             /* 1: an instrument's (its first bytes), whatever else */
+/* the whole of it checked, for this id: its text (NUL-ended, malloc'd) and kind; NULL with why */
+char *inst_img_text(const uint8_t *b, size_t n, const char *id, int *kind, char *why, size_t cap);
+/* out: INST_HDR + n + 1 bytes; returns INST_HDR + n */
+uint32_t inst_img_make(uint8_t *out, const char *id, int kind, const char *text, uint32_t n);
+
+/* ---- an instance */
+typedef struct inst inst_t;
+/* (the storage thread) the probe (once a run), the memory check, dlopen, create_instance, img restored when there is
+ * one (NULL: as the module starts). NULL with err: refused, or the sound did not restore (*bad 1: never overwrite the
+ * stored one). cpu_mask: the cores the module's own threads may use (0: any) */
+inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask, int *bad, char *err, size_t cap);
+/* (the storage thread, the engine having given it up) what is still queued applied, its locks let go; img (NULL: not
+ * wanted) gets its sound (malloc'd), the length returned (-1 none); then destroyed */
+long inst_close(inst_t *x, uint8_t **img);
+inst_mod_t *inst_mod(const inst_t *x);
+
+/* (the engine's thread, between two blocks) into the next block, by frame */
+void inst_midi(inst_t *x, const uint8_t *b, int n, uint32_t frame);
+void inst_set(inst_t *x, int k, int v);                  /* the knob's own value */
+void inst_lock(inst_t *x, int k, int v, uint32_t frame); /* a step's, until the next lock or a free */
+void inst_free(inst_t *x, int k, uint32_t frame);
+void inst_all_off(inst_t *x);                            /* every note it holds let go */
+/* (the slot's render thread) the block: what is queued, then render_block */
+void inst_render(inst_t *x, int16_t *out);
+/* (the slot's render thread, a turn of its own) its sound as it is now, the locks let go around the read: the length
+ * at *img (the instance's own buffer, valid until the next turn), 0 the worker has it (try again), -1 none or too
+ * long (why in inst_why) */
+long inst_turn(inst_t *x, const uint8_t **img);
+const char *inst_why(const inst_t *x);
+/* (the engine's thread, between two blocks) */
+int inst_busy(const inst_t *x);                          /* the worker has it */
+uint64_t inst_ns(const inst_t *x);                       /* the time in its calls on the render thread so far */
+uint32_t inst_changes(const inst_t *x);                  /* counts up with every knob's set */
+uint32_t inst_inputs(const inst_t *x);                   /* .. and every message */
+const uint16_t *inst_vals(inst_t *x, uint32_t *ver);     /* its knobs' values as it says them; ver counts up */
+int inst_held(const inst_t *x);                          /* notes it holds now (tests) */
+int inst_locked(const inst_t *x);                        /* parameters a lock holds now (tests) */
+typedef struct { uint32_t blocks, muted, slow_sets, dropped, over; uint32_t worst_us, worst_set_us; } inst_stats_t;
+void inst_stats(const inst_t *x, inst_stats_t *st);
+
+/* the modules' log lines (rate-limited, kept in memory: never written on an audio thread): written now; called about
+ * once a second on an ordinary thread */
+void inst_log_flush(void);
+
+/* the child's side of the probe (main.c: --inst-probe DIR SO): 0 ok; what it found goes to descriptor 3 */
+int inst_probe_main(const char *dir, const char *so);
+
+#endif
