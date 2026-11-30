@@ -281,8 +281,19 @@ static char *g_fx_json;
 static int g_peak_win;
 /* (rfm1cs 2026-11-29) the Move's Mixer: each track's peak since its last meters (slots 1..3, the kit, the loops; after
  * its level, at the volume knob), kept only while the Mixer is shown; mixer_tick gives them to the core */
-static int g_mt_on, g_mt_pk[RFM_MOVE_METERS], g_mt_last[RFM_MOVE_METERS];
+static float g_mt_pk[RFM_MOVE_METERS];       /* .. with the volume knob taken out, block by block (mt_peak) */
+static int g_mt_on, g_mt_last[RFM_MOVE_METERS];
+static int g_mt_hi;                          /* (tests) the Loops' highest since the Mixer was opened */
 static uint32_t g_mt_sent, g_mt_draws;
+/* a track's peak in this block, the volume knob as it is in this block taken out (the kit and the loops take a change
+ * from the next block on, the firmwares a moment later). At the meters' own time, 40 ms later, the knob may have moved:
+ * an older, louder peak over a newer, lower gain jumped up to 11 dB as it was turned down */
+static void mt_peak(int i, int p)
+{
+    const float mg = g_master < 0 ? 1.0f : (float)g_master * (float)g_master / (1023.0f * 1023.0f);
+    if (g_mt_on && p >= 4 && mg > 0.0f && (float)p / mg > g_mt_pk[i])
+        g_mt_pk[i] = (float)p / mg;
+}
 static struct { uint8_t track, b[3]; } g_tmidi[32];
 static int g_ntmidi;
 /* tests: messages for Out (engine_test_midiout), sent from the next block; and the active slot's packets as messages
@@ -3102,7 +3113,6 @@ static uint8_t meter(int peak) { const double v = sqrt((double)(peak > 32767 ? 3
 static void mixer_tick(uint32_t now)
 {
     static uint32_t last;
-    const float mg = g_master < 0 ? 1.0f : (float)g_master * (float)g_master / (1023.0f * 1023.0f);
     int16_t db[RFM_MOVE_METERS];
     int i;
     if (!g_session_on || !rfm_move_mixer_shown(&S->core)) {
@@ -3111,18 +3121,20 @@ static void mixer_tick(uint32_t now)
     }
     if (!g_mt_on) {
         memset(g_mt_pk, 0, sizeof g_mt_pk);
+        g_mt_hi = -400;
         g_mt_on = 1;
     }
     if (now - last < 40u)
         return;
     last = now;
     for (i = 0; i < RFM_MOVE_METERS; i++) {
-        const int p = g_mt_pk[i];
-        const float v = p < 4 || mg <= 0.0f ? -400.0f : 200.0f * log10f((float)p / (32768.0f * mg));
+        const float v = g_mt_pk[i] <= 0.0f ? -400.0f : 200.0f * log10f(g_mt_pk[i] / 32768.0f);
         db[i] = (int16_t)(v < -400.0f ? -400.0f : v > 60.0f ? 60.0f : v);
         g_mt_last[i] = db[i];
-        g_mt_pk[i] = 0;
+        g_mt_pk[i] = 0.0f;
     }
+    if (db[RFM_MOVE_LOOP_SLOT] > g_mt_hi)
+        g_mt_hi = db[RFM_MOVE_LOOP_SLOT];
     g_mt_sent++;
     if (rfm_move_set_meters(&S->core, db)) {
         g_mt_draws++;
@@ -5568,8 +5580,8 @@ static void render_block_(uint32_t now)
                     sl->peak = p;
                 if (p > sl->pk_acc)
                     sl->pk_acc = p;
-                if (g_mt_on && s < 3 && p > g_mt_pk[s])
-                    g_mt_pk[s] = p;
+                if (s < 3)
+                    mt_peak(s, p);
             }
             if (s != g_active && sl->on && g_mroute[s]) {   /* (0.6.6) a slot not played: its MIDI out where it's routed */
                 uint32_t raw[64], pk[65];
@@ -5606,9 +5618,7 @@ static void render_block_(uint32_t now)
         kit_render_bus(g_kit, g_mix.acc, ks, g_kit_blk, FW_BLOCK);
         g_kit_blk_on = kit_bytes(g_kit) > 0;   /* (a stream present only with a sound in the kit: no empty Kit stem) */
         if (g_mt_on) {
-            const int p = peak16(g_kit_blk, FW_BLOCK * 2);
-            if (p > g_mt_pk[RFM_MOVE_KIT_SLOT])
-                g_mt_pk[RFM_MOVE_KIT_SLOT] = p;
+            mt_peak(RFM_MOVE_KIT_SLOT, peak16(g_kit_blk, FW_BLOCK * 2));
         }
     }
     if (g_looper) {   /* (rfm1cs looper stage 1) the Mix source (the slots and the kit, before the returns and the
@@ -5635,9 +5645,7 @@ static void render_block_(uint32_t now)
         }
         looper_render_bus(g_looper, &lc, g_mix.acc, ls, g_loop_blk, FW_BLOCK);
         if (g_mt_on) {
-            const int p = peak16(g_loop_blk, FW_BLOCK * 2);
-            if (p > g_mt_pk[RFM_MOVE_LOOP_SLOT])
-                g_mt_pk[RFM_MOVE_LOOP_SLOT] = p;
+            mt_peak(RFM_MOVE_LOOP_SLOT, peak16(g_loop_blk, FW_BLOCK * 2));
         }
         memset(&src, 0, sizeof src);
         for (s = 0; s < NSLOT && s < 3; s++)
@@ -6092,8 +6100,8 @@ static void housekeeping(uint32_t now)
         }
         if (n + 200 < (int)sizeof tmp)   /* (the Move's Mixer's meters, dB x 10: tests) */
             n += snprintf(tmp + n, sizeof tmp - (size_t)n, ",\"mt_on\":%d,\"mt_sent\":%u,\"mt_draws\":%u,\"mt0\":%d,"
-                          "\"mt1\":%d,\"mt2\":%d,\"mt3\":%d,\"mt4\":%d", g_mt_on, g_mt_sent, g_mt_draws, g_mt_last[0],
-                          g_mt_last[1], g_mt_last[2], g_mt_last[3], g_mt_last[4]);
+                          "\"mt1\":%d,\"mt2\":%d,\"mt3\":%d,\"mt4\":%d,\"mt_hi\":%d", g_mt_on, g_mt_sent, g_mt_draws, g_mt_last[0],
+                          g_mt_last[1], g_mt_last[2], g_mt_last[3], g_mt_last[4], g_mt_hi);
         if (g_looper && n + 600 < (int)sizeof tmp) {   /* (rfm1cs looper stage 1) the looper (tests) */
             const rfm_move_loop_t *t = &S->core.loop;
             looper_status_t ls;
