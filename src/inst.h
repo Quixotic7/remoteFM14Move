@@ -53,7 +53,8 @@ typedef struct inst_mod {
     char why[200];
     int state_ok;                   /* its "state" can be read and set back; 0: its parameters are saved instead */
     long need_kb;                   /* the memory its first instance took in the probe */
-    uint8_t lock_ok[FX_MAX_PARAMS]; /* the probe: set elsewhere and back, nothing else changed */
+    uint8_t back_ok[FX_MAX_PARAMS]; /* the probe: set elsewhere and back, nothing else changed (not enough by itself) */
+    uint8_t lock_ok[FX_MAX_PARAMS]; /* .. and not a chooser (inst_chooser): it may be locked */
     uint8_t slow[FX_MAX_PARAMS];    /* slow (atomic bytes: render threads set them, every thread reads them) */
     void *dl, *api;                 /* loaded once, kept (a module may have threads and exit hooks) */
     void *mu;                       /* (pthread_mutex_t) one render at a time */
@@ -83,20 +84,27 @@ uint32_t inst_img_make(uint8_t *out, const char *id, int kind, const char *text,
 /* ---- an instance */
 typedef struct inst inst_t;
 /* (the storage thread) the probe (once a run), the memory check, dlopen, create_instance, img restored when there is
- * one (NULL: as the module starts). NULL with err: refused, or the sound did not restore (*bad 1: never overwrite the
- * stored one). cpu_mask: the cores the module's own threads may use (0: any) */
+ * one (NULL: as the module starts). NULL with err: refused. *bad: 0; INST_BAD with NULL: the stored sound is why, for
+ * certain (damaged, another's, or the module's own error after it): never write over it as it is; INST_UNSURE with an
+ * instance: it plays, but it does not say what it was given (another way to write it, or it did not take it): keep the
+ * stored bytes before the first write over them. cpu_mask: the cores the module's own threads may use (0: any) */
+enum { INST_BAD = 1, INST_UNSURE = 2 };
 inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask, int *bad, char *err, size_t cap);
 /* (the storage thread, the engine having given it up) what is still queued applied, its locks let go; img (NULL: not
  * wanted) gets its sound (malloc'd), the length returned (-1 none); then destroyed */
 long inst_close(inst_t *x, uint8_t **img);
 inst_mod_t *inst_mod(const inst_t *x);
 
-/* (the engine's thread, between two blocks) into the next block, by frame */
+/* (the engine's thread, between two blocks) into the next block, by frame (a block's: 0..127), the same frame as they
+ * came. One note's messages, and a channel's notes, pedal and all offs, keep the order they were asked in whatever
+ * their frames, so a note-off or an all off is never before a note-on asked earlier and never ends one asked later.
+ * INST_AFTER: after all that is queued by now and before all that comes later (a Stop's, a mute's free of a lock) */
+#define INST_AFTER 0xFFFFFFFFu
 void inst_midi(inst_t *x, const uint8_t *b, int n, uint32_t frame);
 void inst_set(inst_t *x, int k, int v);                  /* the knob's own value */
 void inst_lock(inst_t *x, int k, int v, uint32_t frame); /* a step's, until the next lock or a free */
 void inst_free(inst_t *x, int k, uint32_t frame);
-void inst_all_off(inst_t *x);                            /* every note it holds let go */
+void inst_all_off(inst_t *x);                            /* every note it holds or was sent by now let go, the pedals up */
 /* (the slot's render thread) the block: what is queued, then render_block */
 void inst_render(inst_t *x, int16_t *out);
 /* (the slot's render thread, a turn of its own) its sound as it is now, the locks let go around the read: the length
@@ -112,14 +120,23 @@ uint32_t inst_inputs(const inst_t *x);                   /* .. and every message
 const uint16_t *inst_vals(inst_t *x, uint32_t *ver);     /* its knobs' values as it says them; ver counts up */
 int inst_held(const inst_t *x);                          /* notes it holds now (tests) */
 int inst_locked(const inst_t *x);                        /* parameters a lock holds now (tests) */
-typedef struct { uint32_t blocks, muted, slow_sets, dropped, over; uint32_t worst_us, worst_set_us; } inst_stats_t;
+typedef struct {
+    uint32_t blocks, muted, kept;                        /* blocks; silent ones; .. in which the worker had it */
+    uint32_t slow_sets, dropped, over;                   /* the worker's sets; notes dropped meanwhile; floods */
+    uint32_t worst_us, worst_set_us;
+} inst_stats_t;
 void inst_stats(const inst_t *x, inst_stats_t *st);
 
 /* the modules' log lines (rate-limited, kept in memory: never written on an audio thread): written now; called about
  * once a second on an ordinary thread */
 void inst_log_flush(void);
 
+/* 1: the parameter may choose a whole sound (its key or a name of it has preset, patch, program, bank, sample, file,
+ * soundfont, instrument, kit, model or rom anywhere in it; a level's list_param or the like; its number of values is
+ * asked for): never locked, whatever the probe found */
+int inst_chooser(const fx_param_t *p);
 /* the child's side of the probe (main.c: --inst-probe DIR SO): 0 ok; what it found goes to descriptor 3 */
 int inst_probe_main(const char *dir, const char *so);
+extern int inst_probe_ms, inst_sweep_ms, inst_grace_ms;   /* the probe's times (the tests shorten them) */
 
 #endif

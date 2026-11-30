@@ -5,6 +5,7 @@
  * each with a control. tests/inst_test.sh runs it plain, with ASan + UBSan and with TSan. The modules' own guard ends
  * the process when an instance is entered twice at once (guard.h). */
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -97,18 +98,49 @@ static int peak(slot_t *s, int blocks)                   /* the peak of the next
     }
     return p;
 }
-static int crossings(slot_t *s, int blocks)              /* upward zero crossings of the next blocks (its pitch) */
+/* upward zero crossings: from below 0 to above it, however many samples of exactly 0 are between (each crossing once:
+ * counting "v >= 0" counted a 0 and the sample after it, 53 for 51). *last: the last sample that was not 0 */
+static int cross(const int16_t *v, int step, int n, int *last)
 {
-    int n = 0, i, last = 0;
+    int c = 0;
+    for (; n-- > 0; v += step)
+        if (*v) {
+            c += *last < 0 && *v > 0;
+            *last = *v;
+        }
+    return c;
+}
+static int crossings(slot_t *s, int blocks)              /* .. of the next blocks (its pitch) */
+{
+    int n = 0, last = 0;
     while (blocks--) {
         block(s);
-        for (i = 0; i < INST_BLOCK; i++) {
-            const int v = s->blk[2 * i];
-            n += last < 0 && v >= 0;
-            last = v ? v : last;
-        }
+        n += cross(s->blk, 2, INST_BLOCK, &last);
     }
     return n;
+}
+static void counter(void)                                /* the counter itself, on signals whose crossings are known */
+{
+    static const int16_t Z1[] = { -3, 0, 5, 2, -1, 0, 0, 0, 4, -2, 3, 0, 3, 0, -1, 0, -1, 0, 1 };   /* 4 */
+    static const int16_t Z0[] = { 0, 0, 5, 0, 5, -1, 0, -1, 0, 0 };                                 /* 0 */
+    int16_t v[4410];
+    int last = 0, i, n, f;
+    n = cross(Z1, 1, (int)(sizeof Z1 / sizeof Z1[0]), &last);
+    CHECK(n == 4, "the crossing counter: 4 with zeros in and between them (%d)", n);
+    last = 0;
+    n = cross(Z0, 1, (int)(sizeof Z0 / sizeof Z0[0]), &last);
+    CHECK(n == 0, ".. 0 where it never goes from below to above (%d)", n);
+    for (f = 50; f <= 1000; f *= 2) {                    /* (its zeros are exactly 0) */
+        const int per = 4410 / (f / 10), want = (4410 - 2) / per;   /* (one at each whole period past 0) */
+        int zeros = 0, l2 = 0, a, b;
+        for (i = 0; i < 4410; i++) {
+            v[i] = (int16_t)lrint(6000 * sin(6.283185307179586 * (i % per) / per));
+            zeros += !v[i];
+        }
+        a = cross(v, 1, 1000, &l2), b = cross(v + 1000, 1, 3410, &l2);   /* (in two parts: what is between counts) */
+        CHECK(zeros >= want && a + b == want, ".. a sine of %d samples a period, %d of them exactly 0: %d rises (%d)",
+              per, zeros, want, a + b);
+    }
 }
 static void on(inst_t *x, int n, int v) { const uint8_t m[3] = { (uint8_t)(v ? 0x90 : 0x80), (uint8_t)n, (uint8_t)v }; inst_midi(x, m, 3, 0); }
 static char *sound(slot_t *s)                            /* its sound's text by a turn (malloc'd), NULL none */
@@ -157,7 +189,7 @@ static void scan(const char *tmp)
     inst_mod_t *m;
     int i, sorted = 1;
     L = inst_scan("build/fxmods");
-    CHECK(L->n == 7, "%d instruments listed", L->n);
+    CHECK(L->n == 10, "%d instruments listed", L->n);
     for (i = 1; i < L->n; i++)
         sorted &= strcasecmp(L->mod[i - 1].name, L->mod[i].name) <= 0;
     CHECK(sorted, "A-Z by name");
@@ -213,7 +245,9 @@ static void refusals(void)
     uint64_t t0;
     int bad = 0;
     x = open_("sw-testcrash", NULL, 0, &bad, err);
-    CHECK(!x && !bad && strstr(err, "crashed") && strstr(err, "create"), "a crash is refused, this process lives: %s", err);
+    /* (a sanitizer ends the child with an exit of its own, not the signal: both are refused, and both say where) */
+    CHECK(!x && !bad && (strstr(err, "crashed") || strstr(err, "stopped")) && strstr(err, "create"),
+          "a crash is refused, this process lives: %s", err);
     snprintf(first, sizeof first, "%s", err);
     t0 = ns();
     x = open_("sw-testcrash", NULL, 0, &bad, err);
@@ -431,14 +465,31 @@ static void saved(void)
         if (i < 2)
             CHECK(!x && bad == 1, "opened with %s: refused, its file to be kept: %s", i ? "another one's" : "a firmware's", err);
     }
-    /* a sound the module does not take: refused, its file to be kept; the control is taken */
+    /* a sound the module does not take: what it says then is no proof (the coordinator's decision 4: it was refused
+     * before): it plays, and its file is to be kept; its own error is proof: refused; the control is taken */
     n = inst_img_make(img, "sw-testsine", INST_K_STATE, BAD, (uint32_t)strlen(BAD));
     bad = 0;
     x = open_("sw-testsine", img, n, &bad, err);
-    CHECK(!x && bad == 1 && strstr(err, "did not take"), "a sound it does not take: refused, to be kept: %s", err);
+    CHECK(x && bad == INST_UNSURE, "a sound it does not say it took: it plays, the stored one to be kept (%d %s)", bad, err);
+    inst_close(x, NULL);
+    {
+        static const char E[] = "{\"broken\":1}";
+        n = inst_img_make(img, "sw-testsine", INST_K_STATE, E, (uint32_t)strlen(E));
+        x = open_("sw-testsine", img, n, &bad, err);
+        CHECK(!x && bad == INST_BAD && strstr(err, "no such wave"), "its own error after its stored sound: refused, never written over: %s", err);
+    }
+    {   /* the same sound written another way: taken, and not known: it plays with it */
+        static const char W[] = "{\"level\":0.25,\"tone\":0,\"wave\":2,\"preset\":0,\"slowp\":0}";
+        uint32_t ver;
+        n = inst_img_make(img, "sw-testsine", INST_K_STATE, W, (uint32_t)strlen(W));
+        x = open_("sw-testsine", img, n, &bad, err);
+        CHECK(x && bad == INST_UNSURE && inst_vals(x, &ver)[par(mod("sw-testsine"), "wave")] == 2,
+              "one it writes another way: it plays with it, the stored one to be kept (%d)", bad);
+        inst_close(x, NULL);
+    }
     n = inst_img_make(img, "sw-testsine", INST_K_STATE, T, (uint32_t)strlen(T));
     x = open_("sw-testsine", img, n, &bad, err);
-    CHECK(x && !bad, "the control: one it takes");
+    CHECK(x && !bad, "the control: one it takes and says again: nothing to keep (%d)", bad);
     /* closed with a lock held and a knob's turn still queued: the last save has the turn, not the lock */
     if (x) {
         int16_t blk[2 * INST_BLOCK];
@@ -687,19 +738,558 @@ static void races(void)
     CHECK(!strcmp(b, "0"), "two instances of one module never rendered at the same time (%s times)", b);
 }
 
+/* ================================================================ the probe: choosers, every way a child can end */
+static void choosers(void)
+{
+    static const char *const YES[] = { "cutoff", "engine" }, *const NO[] = { "PROGRAM", "userBank2", "soundFontIdx", "chrome",
+                                                                             "howmany", "vari", "which", "pick", "n_which" };
+    char err[300];
+    int bad, i, k, fooled = 0, refused = 0, n = 0;
+    inst_t *x = open_("sw-testfool", NULL, 0, &bad, err);
+    inst_mod_t *m = mod("sw-testfool");
+    CHECK(x != NULL, "the module that fools the probe opens: %s", err);
+    for (i = 0; i < 2; i++) {
+        k = par(m, YES[i]);
+        CHECK(k >= 0 && m->lock_ok[k] && !m->core.params[k].nolock, "the control: %s is honest, and may be locked", YES[i]);
+    }
+    for (i = 0; i < (int)(sizeof NO / sizeof NO[0]); i++) {
+        if ((k = par(m, NO[i])) < 0) {
+            printf("        %s is no parameter\n", NO[i]);
+            continue;
+        }
+        n++;
+        fooled += m->back_ok[k];
+        refused += !m->lock_ok[k] && m->core.params[k].nolock;
+        if (m->lock_ok[k])
+            printf("        %s may be locked\n", NO[i]);
+    }
+    CHECK(n == 9 && fooled == 9, "the probe alone passes every chooser (%d of %d)", fooled, n);
+    CHECK(refused == 9, "none of them may be locked (%d of %d)", refused, n);
+    if (x) {
+        slot_t s;
+        slot_start(&s, x);
+        inst_lock(x, par(m, "cutoff"), 5, 0), inst_lock(x, par(m, "which"), 5, 0), inst_lock(x, par(m, "PROGRAM"), 5, 0);
+        block(&s);
+        CHECK(inst_locked(x) == 1, "a lock asked for on one is nothing, the control's is there (%d)", inst_locked(x));
+        slot_stop(&s), inst_close(x, NULL);
+    }
+}
+static void ends(const char *tmp)                        /* testend under each name: how its process ends there */
+{
+    static const char *const HOW[] = { "now-segv", "now-abrt", "now-kill", "now-exit3", "now-exit0", "now-hang",
+                                       "late-segv", "late-abrt", "late-kill", "late-exit3", "late-exit0", "late-hang",
+                                       "drop-segv", "drop-exit0", "drop-hang", "good-one" };
+    const int N = (int)(sizeof HOW / sizeof HOW[0]), ms = inst_probe_ms, sw = inst_sweep_ms, gr = inst_grace_ms;
+    char c[1200], id[64], err[300], d[512];
+    inst_lib_t *t;
+    int i, bad, opened = 0;
+    snprintf(d, sizeof d, "%s/ends/sound_generators", tmp);
+    for (i = 0; i < N; i++) {
+        snprintf(c, sizeof c, "mkdir -p %s/%s && cp build/fxmods/sound_generators/testend/dsp.so %s/%s/ && "
+                 "sed 's/\"testend\"/\"%s\"/' build/fxmods/sound_generators/testend/module.json > %s/%s/module.json",
+                 d, HOW[i], d, HOW[i], HOW[i], d, HOW[i]);
+        if (system(c) != 0)
+            printf("  FAIL  %s\n", c), exit(1);
+    }
+    t = inst_scan((snprintf(c, sizeof c, "%s/ends", tmp), c));
+    CHECK(t->n == N, "%d modules that end in their own ways", t->n);
+    inst_probe_ms = 2000, inst_sweep_ms = 1500, inst_grace_ms = 1500;
+    for (i = 0; i < N; i++) {
+        inst_mod_t *m;
+        inst_t *x;
+        snprintf(id, sizeof id, "sw-%s", HOW[i]);
+        err[0] = 0;
+        m = inst_find(t, id);
+        x = inst_open(m, NULL, 0, 0, &bad, err, sizeof err);
+        if (i < N - 1)
+            CHECK(!x && m->probed == -1 && err[0] && !m->dl, "%s: refused, never loaded here: %s", HOW[i], err);
+        else
+            CHECK(x && m->probed == 1, "the control: the same module, a good one, opens %s", err);
+        opened += x != NULL;
+        if (x)
+            inst_close(x, NULL);
+    }
+    inst_probe_ms = ms, inst_sweep_ms = sw, inst_grace_ms = gr;
+    inst_lib_free(t);
+}
+static int replaced(const char *self)                    /* (this program's own file is gone: an update replaced it) */
+{
+    char err[300], exe[600];
+    int bad;
+    ssize_t n;
+    inst_t *x;
+    L = inst_scan("build/fxmods");
+    if (unlink(self) != 0)
+        return 3;
+    n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    exe[n > 0 ? n : 0] = 0;
+    x = open_("sw-testsine", NULL, 0, &bad, err);
+    printf("%s: %s\n", exe, x ? "opened" : err);
+    if (x)
+        inst_close(x, NULL);
+    return x ? 0 : 4;
+}
+
+/* ================================================================ the order of what is queued, and every note let go */
+/* testpoly's truth (its source): a voice a note-on, so one off too few, or one out of order, shows */
+static int (*P_last)(void), (*P_voices)(int, int, int), (*P_pedal)(int, int), (*P_val)(int, int);
+static inst_t *poly(int *no)
+{
+    char err[300];
+    int bad;
+    inst_t *x = must(open_("sw-testpoly", NULL, 0, &bad, err), err);
+    void *dl = inst_mod(x)->dl;
+    *(void **)&P_last = dlsym(dl, "testpoly_last"), *(void **)&P_voices = dlsym(dl, "testpoly_voices");
+    *(void **)&P_pedal = dlsym(dl, "testpoly_pedal"), *(void **)&P_val = dlsym(dl, "testpoly_val");
+    if (!P_last || !P_voices || !P_pedal || !P_val)
+        printf("  FAIL  testpoly's own answers\n"), exit(1);
+    *no = P_last();
+    return x;
+}
+static int voices(int no)
+{
+    int c, k, n = 0;
+    for (c = 0; c < 16; c++)
+        for (k = 0; k < 128; k++)
+            n += P_voices(no, c, k);
+    return n;
+}
+static void ev3(inst_t *x, int a, int b, int c, uint32_t f)
+{
+    const uint8_t m[3] = { (uint8_t)a, (uint8_t)b, (uint8_t)c };
+    inst_midi(x, m, 3, f);
+}
+static void order(void)
+{
+    char err[300];
+    int no, bad, i, k, n, p0, p1;
+    inst_t *x = poly(&no);
+    slot_t s;
+    slot_start(&s, x);
+    p0 = par(inst_mod(x), "p0"), p1 = par(inst_mod(x), "p1");
+    CHECK(inst_mod(x)->lock_ok[p0] && inst_mod(x)->lock_ok[p1], "the poly test's values have locks");
+#define CLEAN() (inst_all_off(x), block(&s), inst_all_off(x), block(&s))
+#define V(c, n) P_voices(no, c, n)
+    ev3(x, 0x90, 60, 100, 0), block(&s);
+    CHECK(V(0, 60) == 1 && peak(&s, 1) > 1000, "the control: a note with no note-off still sounds, and is seen");
+    CLEAN();
+    CHECK(voices(no) == 0, "all off, one note");
+    ev3(x, 0x90, 60, 100, 64), inst_all_off(x), block(&s);
+    CHECK(voices(no) == 0 && !inst_held(x), "a note-on at frame 64, then all off: silent (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 64), inst_all_off(x), ev3(x, 0x90, 62, 100, 5), block(&s);
+    CHECK(V(0, 60) == 0 && V(0, 62) == 1 && inst_held(x) == 1, "a note-on after the all off is kept (%d, %d)", V(0, 60), V(0, 62));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 64), inst_all_off(x), ev3(x, 0x90, 60, 100, 5), block(&s);
+    CHECK(V(0, 60) == 1, ".. the same note too (%d)", V(0, 60));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 64), ev3(x, 0x80, 60, 0, 0), block(&s);
+    CHECK(voices(no) == 0 && !inst_held(x), "on at 64, its off at 0 after it: silent (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 30), ev3(x, 0x80, 60, 0, 30), block(&s);
+    i = voices(no);
+    CLEAN();
+    ev3(x, 0x80, 60, 0, 30), ev3(x, 0x90, 60, 100, 30), block(&s);
+    CHECK(i == 0 && voices(no) == 1, "one frame: on, off: silent; off, on: it sounds (%d, %d)", i, voices(no));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 0), block(&s);
+    ev3(x, 0x80, 60, 0, 64), ev3(x, 0x90, 60, 100, 0), ev3(x, 0x80, 60, 0, 0), ev3(x, 0x90, 60, 100, 1), block(&s);
+    CHECK(voices(no) == 1 && inst_held(x) == 1, "off at 64, on, off, on at 0..1: the last on sounds, once (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0xB0, 64, 127, 64), ev3(x, 0x90, 60, 100, 50), ev3(x, 0x80, 60, 0, 40), block(&s);
+    i = V(0, 60), k = P_pedal(no, 0);
+    ev3(x, 0x90, 61, 100, 64), ev3(x, 0x80, 61, 0, 10), ev3(x, 0xB0, 64, 0, 0), block(&s);
+    CHECK(i == 1 && k && voices(no) == 0 && !P_pedal(no, 0), "the pedal: down before its notes holds them, up after them ends them (%d %d)", i, voices(no));
+    CLEAN();
+    ev3(x, 0xB0, 64, 127, 0), ev3(x, 0x90, 60, 100, 64), inst_all_off(x), ev3(x, 0xB0, 64, 0, 0), block(&s);
+    CHECK(voices(no) == 0 && !P_pedal(no, 0), "on, all off, the pedal up: silent (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0xB0, 64, 127, 0), ev3(x, 0x90, 60, 100, 64), ev3(x, 0x80, 60, 0, 64), ev3(x, 0xB0, 64, 0, 0), inst_all_off(x), block(&s);
+    CHECK(voices(no) == 0, "on, off, the pedal up, all off: silent (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 0), ev3(x, 0x90, 60, 100, 0), ev3(x, 0x90, 60, 100, 0), ev3(x, 0x80, 60, 0, 0), block(&s);
+    i = voices(no);
+    inst_all_off(x), block(&s);
+    CHECK(i == 2 && voices(no) == 0, "three ons and one off of one note, then all off: every voice ends (%d, %d)", i, voices(no));
+    CLEAN();
+    ev3(x, 0x91, 60, 100, 64), ev3(x, 0xB0, 123, 0, 0), ev3(x, 0xB1, 120, 0, 0), block(&s);
+    CHECK(voices(no) == 0, "a channel's own CC 120 after its note (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0x92, 60, 100, 64), ev3(x, 0xB1, 123, 0, 0), ev3(x, 0x80, 60, 0, 0), block(&s);
+    CHECK(V(2, 60) == 1, "another channel's all off and note-off leave it on");
+    CLEAN();
+    /* a full queue: the off is never what is lost */
+    ev3(x, 0x90, 60, 100, 0), block(&s);
+    for (i = 0; i < 1100; i++)
+        inst_set(x, p0, i % 100);
+    ev3(x, 0x80, 60, 0, 0), block(&s);
+    CHECK(voices(no) == 0, "the queue full of knobs, then a note-off: silent (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 0), block(&s);
+    for (i = 0; i < 1024; i++)
+        ev3(x, 0xE0, 0, i & 127, (uint32_t)(i & 127));
+    ev3(x, 0xB0, 123, 0, 0);
+    for (i = 0; i < 50; i++)
+        ev3(x, 0xE0, 0, i & 127, 127);
+    block(&s);
+    CHECK(voices(no) == 0 && !inst_held(x), "the queue full of bends, then all off (%d)", voices(no));
+    CLEAN();
+    ev3(x, 0x90, 60, 100, 0), ev3(x, 0x80, 60, 0, 0);
+    for (i = 0; i < 30; i++)
+        ev3(x, 0x90, 70 + i, 100, 10);
+    for (i = 0; i < 2000; i++)
+        inst_set(x, p0, i % 100), inst_lock(x, p1, i % 100, 5);
+    inst_free(x, p1, 127);
+    block(&s);
+    CHECK(voices(no) == 30 && !V(0, 60) && !inst_locked(x) && P_val(no, 0) == 1999 % 100,
+          "a flood of knobs and locks takes their own places: no note lost, its off kept, free, the last turn (%d)", voices(no));
+    CLEAN();
+    for (i = 0; i < 1024; i++)                           /* (a queue of notes only: nothing else to lose) */
+        ev3(x, 0x90, i % 128, 100, 10);
+    ev3(x, 0x80, 5, 0, 0), inst_lock(x, p1, 50, 0), inst_free(x, p1, 0);
+    block(&s);
+    CHECK(voices(no) == 0 && !inst_locked(x), "a queue full of notes only: every note let go, no lock left (%d)", voices(no));
+    CLEAN();
+    inst_lock(x, p1, 50, 0), block(&s);
+    k = inst_locked(x);
+    for (i = 0; i < 1100; i++)
+        inst_set(x, p0, i % 100);
+    inst_free(x, p1, 0), block(&s);
+    CHECK(k == 1 && inst_locked(x) == 0 && P_val(no, 1) == 0, "the queue full of another knob's turns, then a lock's free: it is free (%d)", inst_locked(x));
+    inst_set(x, p0, 0), block(&s);
+    for (i = 0; i < 1023; i++)                           /* (full: what is given up is the one applied first) */
+        ev3(x, 0xE0, 0, i & 127, 0);
+    inst_lock(x, p1, 70, 100), inst_lock(x, p1, 30, 5), block(&s);
+    i = P_val(no, 1);
+    inst_free(x, p1, 0), block(&s);
+    CHECK(i == 70, "a full queue, a lock at 100, then one at 5: the one at 100 sounds (%d)", i);
+    /* a lock, a free and a set of one parameter: one frame in the order they came; else by frame */
+    inst_lock(x, p0, 10, 9), inst_free(x, p0, 9), block(&s);
+    i = P_val(no, 0), k = inst_locked(x);
+    inst_free(x, p0, 9), inst_lock(x, p0, 11, 9), block(&s);
+    CHECK(i == 0 && k == 0 && P_val(no, 0) == 11 && inst_locked(x) == 1, "one frame: lock, free: free; free, lock: locked (%d, %d)", i, P_val(no, 0));
+    inst_free(x, p0, 0), inst_lock(x, p0, 12, 0), inst_set(x, p0, 44), block(&s);
+    i = P_val(no, 0);
+    inst_free(x, p0, 0), block(&s);
+    CHECK(i == 12 && P_val(no, 0) == 44, "one frame: free, lock, set: the lock sounds, free is the set (%d, %d)", i, P_val(no, 0));
+    inst_lock(x, p0, 13, 0), block(&s), inst_set(x, p0, 45), inst_free(x, p0, 0), block(&s);
+    CHECK(P_val(no, 0) == 45 && !inst_locked(x), "one frame: set, free: the set (%d)", P_val(no, 0));
+    inst_lock(x, p0, 20, 90), inst_free(x, p0, INST_AFTER), block(&s);
+    i = inst_locked(x);
+    inst_lock(x, p0, 20, 90), inst_free(x, p0, INST_AFTER), inst_lock(x, p0, 21, 3), block(&s);
+    CHECK(i == 0 && inst_locked(x) == 1 && P_val(no, 0) == 21, "a free after all that is queued: after a lock at 90, before one queued later (%d, %d)", i, P_val(no, 0));
+    inst_free(x, p0, 0), block(&s);
+    /* a module with one voice a note (the sine): off then on of a held note, whatever the frames, is heard */
+    {
+        inst_t *y = must(open_("sw-testsine", NULL, 0, &bad, err), err);
+        slot_t o;
+        slot_start(&o, y);
+        on(y, 69, 100), block(&o);
+        ev3(y, 0x80, 69, 0, 100), ev3(y, 0x90, 69, 100, 0), block(&o);
+        n = peak(&o, 8);
+        CHECK(n > 1000, "off at 100, on at 0 after it: the new note is not cut (%d)", n);
+        on(y, 69, 0), block(&o);
+        CHECK(peak(&o, 8) == 0, ".. and its off ends it");
+        slot_stop(&o), inst_close(y, NULL);
+    }
+    slot_stop(&s);
+    inst_close(x, NULL);
+}
+
+/* ================================================================ a note at every block across the worker's hand-over */
+/* (the first builder's check put its note at block 10, once after the hand-back: note 50 was then a note like any
+ * other, which that check never let go, (2, 0) and "stuck". Here: every block; what is dropped, what is accepted; a
+ * note never let go must be heard, the rest never) */
+static void sweep(void)
+{
+    static const int LEN[5] = { 0, 1, 2, 5, 12 };        /* (note 40 + k lasts LEN[k] blocks; 0: on and off in one) */
+    char err[300];
+    int T, bad, dropped = 0, taken = 0, wrong = 0, stuck = 0, unheard = 0, first = -1;
+    for (T = 0; T < 40; T++) {
+        inst_t *x = must(open_("sw-testsine", NULL, 0, &bad, err), err);
+        inst_mod_t *m = mod("sw-testsine");
+        const int p = par(m, "slowp");
+        inst_stats_t st;
+        int i, k, held, d50 = 0, pk;
+        slot_t s;
+        char *t;
+        slot_start(&s, x);
+        on(x, 69, 100), on(x, 72, 100);
+        peak(&s, 5);
+        inst_set(x, p, 1);
+        for (i = 0; i < 62; i++) {
+            block(&s);
+            if (i == T) {
+                inst_stats(x, &st);
+                d50 = (int)st.dropped;
+                on(x, 72, 0), on(x, 50, 100);
+                for (k = 0; k < 5; k++)
+                    ev3(x, 0x90, 40 + k, 100, 64);
+                inst_lock(x, par(m, "tone"), 127, 0), inst_free(x, par(m, "tone"), 5);
+                inst_set(x, p, 2), inst_set(x, p, 3), inst_set(x, p, 4);
+                inst_set(x, par(m, "wave"), 1);
+            }
+            for (k = 0; k < 5; k++)
+                if (i == T + LEN[k])
+                    ev3(x, 0x80, 40 + k, 0, 0);
+            nap(3);
+        }
+        for (i = 0; i < 100 && inst_busy(x); i++)
+            block(&s), nap(3);
+        for (i = 0; i < 4; i++)
+            block(&s);
+        inst_stats(x, &st);
+        held = inst_held(x);
+        d50 = (int)st.dropped - d50;                     /* all six of one block: 6 dropped, or none */
+        wrong += !(d50 == 6 && held == 1) && !(d50 == 0 && held == 2);
+        if (wrong && first < 0)
+            first = T, printf("        block %d: %d dropped, %d held\n", T, d50, held);
+        dropped += d50 == 6, taken += d50 == 0;
+        on(x, 69, 0), block(&s);
+        pk = peak(&s, 8);
+        unheard += d50 == 0 ? pk < 1000 : 0;             /* (the control: note 50 was never let go) */
+        stuck += d50 ? pk != 0 : 0;
+        on(x, 50, 0), block(&s);
+        stuck += peak(&s, 8) != 0 || inst_held(x) != 0 || inst_locked(x) != 0;
+        t = sound(&s);
+        wrong += !t || !strstr(t, "\"slowp\":4") || !strstr(t, "\"wave\":1") || !strstr(t, "\"tone\":0.00000");
+        free(t);
+        slot_stop(&s);
+        inst_close(x, NULL);
+    }
+    CHECK(dropped > 2 && taken > 2 && dropped + taken == 40, "the sweep met both sides of the hand-over (%d dropped, %d accepted)", dropped, taken);
+    CHECK(wrong == 0, "at every block: the new notes dropped together or accepted together, the rest as it should be (%d wrong)", wrong);
+    CHECK(unheard == 0, "the control: wherever note 50 was accepted and never let go, it is still heard (%d not)", unheard);
+    CHECK(stuck == 0, "let go, nothing sounds, at any block (%d stuck)", stuck);
+}
+
+#ifndef OLD_INST
+/* ================================================================ anything, against a simple model */
+/* Random messages at random frames, all offs, pedals, knobs, locks, slow sets, floods, turns, pauses: after every block
+ * in which the module was entered, what it sounds (testpoly's own truth) and its values are the model's, which applies
+ * everything in the order it was asked (values: by frame, then so). The seeds that found something once are kept */
+static const unsigned SEEDS[] = { 1, 2, 3, 1662173076, 1662173077, 1662173078, 3246538240, 3246538241, 3246538242, 1049697311,
+                                  1049697312, 1049697313 };   /* (all of them: a full queue gave up a lock or a free
+                                  * at a later frame for a new one at an earlier frame) */
+typedef struct { int kind, a, b, c; uint32_t f; } rec_t;   /* kind 0 MIDI, 1 set, 2 lock, 3 free, 4 all off */
+typedef struct { unsigned short on[16][128], sus[16][128]; unsigned char ped[16]; int base[5], lock[5], lv[5]; } model_t;
+static void m_clear(model_t *m, int c)
+{
+    memset(m->on[c], 0, sizeof m->on[c]), memset(m->sus[c], 0, sizeof m->sus[c]);
+    m->ped[c] = 0;
+}
+static void m_midi(model_t *m, const rec_t *r)
+{
+    int c = r->a & 15, k;
+    if (r->kind == 4)
+        for (c = 0; c < 16; c++)
+            m_clear(m, c);
+    else if ((r->a & 0xF0) == 0x90 && r->c)
+        m->on[c][r->b]++;
+    else if ((r->a & 0xF0) == 0x90 || (r->a & 0xF0) == 0x80) {
+        if (m->on[c][r->b])
+            m->on[c][r->b]--, m->sus[c][r->b] += m->ped[c];
+    } else if ((r->a & 0xF0) == 0xB0 && (r->b == 123 || r->b == 120))
+        m_clear(m, c);
+    else if ((r->a & 0xF0) == 0xB0 && r->b == 64) {
+        m->ped[c] = r->c >= 64;
+        for (k = 0; k < 128 && !m->ped[c]; k++)
+            m->sus[c][k] = 0;
+    }
+}
+static void m_val(model_t *m, const rec_t *r)
+{
+    if (r->kind == 1)
+        m->base[r->a] = r->b;
+    else if (r->kind == 2)
+        m->lock[r->a] = 1, m->lv[r->a] = r->b;
+    else if (r->kind == 3)
+        m->lock[r->a] = 0;
+}
+static int by_frame(const void *a, const void *b)
+{
+    const rec_t *x = a, *y = b;
+    return x->f != y->f ? (x->f < y->f ? -1 : 1) : x->c - y->c;   /* (c: its number) */
+}
+static int stress(unsigned seed, int blocks, int *kept_, int *entered, int *over, int *most)
+{
+    static rec_t q[4096], v[4096], hold[65536];
+    static model_t M;
+    int no, i, k, nh = 0, wrong = 0, nk = 0, hold_over = 0;
+    unsigned r = seed;
+    inst_t *x = poly(&no);
+    inst_stats_t st, was;
+    slot_t s;
+    memset(&M, 0, sizeof M);
+    slot_start(&s, x);
+    inst_stats(x, &was);
+    for (i = 0; i < blocks && !wrong; i++) {
+        int n = 0, nv = 0, all = (int)(rand_r(&r) % 8), j, flood = rand_r(&r) % 150 == 0;
+        for (j = 0; j < all + (flood ? 1300 : 0); j++) {
+            const int w = (int)(rand_r(&r) % 100), ch = (int)(rand_r(&r) % 3);
+            rec_t e;
+            memset(&e, 0, sizeof e);
+            e.f = (uint32_t)(rand_r(&r) % 128);
+            if (w < 30)
+                e.a = 0x90 | ch, e.b = 60 + (int)(rand_r(&r) % 5), e.c = 100;
+            else if (w < 60)
+                e.a = (w & 1 ? 0x80 : 0x90) | ch, e.b = 60 + (int)(rand_r(&r) % 5);
+            else if (w < 68)
+                e.a = 0xB0 | ch, e.b = 64, e.c = rand_r(&r) % 2 ? 127 : 0;
+            else if (w < 72)
+                e.a = 0xB0 | ch, e.b = rand_r(&r) % 2 ? 123 : 120;
+            else if (w < 74)
+                e.kind = 4;
+            else if (w < 78)
+                e.a = 0xE0 | ch, e.c = 64;
+            else if (w < 90 || flood)
+                e.kind = 1 + (int)(rand_r(&r) % 3), e.a = (int)(rand_r(&r) % 4), e.b = (int)(rand_r(&r) % 100);
+            else if (w < 92 && !flood)
+                e.kind = 1, e.a = 4, e.b = (int)(rand_r(&r) % 100);
+            else
+                continue;
+            if (e.kind == 0)
+                ev3(x, e.a, e.b, e.c, e.f), q[n++] = e;
+            else if (e.kind == 4)
+                inst_all_off(x), q[n++] = e;
+            else {
+                if (e.kind == 1)
+                    e.f = 0, inst_set(x, e.a, e.b);
+                else if (e.kind == 2)
+                    inst_lock(x, e.a, e.b, e.f);
+                else
+                    inst_free(x, e.a, e.f);
+                e.c = nv, v[nv++] = e;
+            }
+        }
+        for (j = 0, k = nv; j < n; j++)                  /* (all off is 16 messages in the queue) */
+            k += q[j].kind == 4 ? 16 : 1;
+        block(&s);
+        inst_stats(x, &st);
+        qsort(v, (size_t)nv, sizeof v[0], by_frame);
+        if (st.kept != was.kept) {                       /* the worker had it: new notes dropped, the rest later */
+            nk++;
+            for (j = 0; j < n; j++) {
+                const int on_ = q[j].kind == 0 && (q[j].a & 0xF0) == 0x90 && q[j].c;
+                if (!on_ && nh < 60000)
+                    hold[nh++] = q[j];
+            }
+            hold_over |= k > 1024;
+            if (nh > 200)                                /* (whether it fits is the host's to say: st.over) */
+                hold_over |= 2;
+        } else {
+            const int more = (int)(st.over - was.over);
+            for (j = 0; j < nh; j++)
+                m_midi(&M, &hold[j]);
+            if (hold_over && more && (hold_over == 1 || k <= 1024 || more == 2))
+                for (j = 0; j < 16; j++)
+                    m_clear(&M, j);
+            nh = hold_over = 0;
+            for (j = 0; j < n; j++)
+                m_midi(&M, &q[j]);
+            if (k > 1024) {                              /* more than the queue holds: every note let go */
+                wrong |= !more;
+                for (j = 0; j < 16; j++)
+                    m_clear(&M, j);
+            }
+            *over += more;
+            (*entered)++;
+        }
+        for (j = 0; j < nv; j++)
+            m_val(&M, &v[j]);
+        if (st.kept == was.kept && k <= 1024) {
+            int c, b = 0, h = 0, tot = 0;
+            for (c = 0; c < 16; c++) {
+                for (j = 0; j < 128; j++) {
+                    const int want = M.on[c][j] + M.sus[c][j];
+                    b += P_voices(no, c, j) != want;
+                    h += M.on[c][j] > 0;
+                    tot += want;
+                }
+                b += (P_pedal(no, c) != 0) != (M.ped[c] != 0);
+            }
+            *most = tot > *most ? tot : *most;
+            if (b || h != inst_held(x)) {
+                printf("        seed %u, block %d: %d notes or pedals differ, held %d, the model %d\n", seed, i, b, inst_held(x), h);
+                wrong = 1;
+            }
+        }
+        if (st.kept == was.kept && !inst_busy(x))
+            for (k = 0; k < 4 && !wrong; k++)
+                if (P_val(no, k) != (M.lock[k] ? M.lv[k] : M.base[k])) {
+                    printf("        seed %u, block %d: value %d is %d, the model %d (locked %d)\n", seed, i, k, P_val(no, k),
+                           M.lock[k] ? M.lv[k] : M.base[k], M.lock[k]);
+                    wrong = 1;
+                }
+        was = st;
+        if (rand_r(&r) % 30 == 0) {                      /* a save: it changes nothing (what it drained is none) */
+            slot_go(&s, 1), slot_wait(&s);
+            inst_stats(x, &was);
+        }
+        if (rand_r(&r) % 10 == 0)
+            usleep(rand_r(&r) % 4000);
+    }
+    inst_all_off(x);
+    for (i = 0; i < 4000 && (i < 4 || inst_busy(x)); i++)
+        block(&s), usleep(500);
+    if (voices(no) || inst_held(x)) {
+        printf("        seed %u: %d voices left after the last all off (%d held)\n", seed, voices(no), inst_held(x));
+        wrong = 1;
+    }
+    *kept_ += nk;
+    slot_stop(&s);
+    inst_close(x, NULL);
+    return wrong;
+}
+static void stresses(void)
+{
+    const char *e = getenv("INST_SEED");
+    unsigned seed = e ? (unsigned)strtoul(e, NULL, 10) : (unsigned)ns();
+    int i, wrong = 0, kept = 0, entered = 0, over = 0, most = 0;
+    for (i = 0; !e && i < (int)(sizeof SEEDS / sizeof SEEDS[0]); i++)
+        wrong += stress(SEEDS[i], 1500, &kept, &entered, &over, &most);
+    for (i = 0; i < (e ? 1 : 3); i++) {
+        printf("        seed %u (INST_SEED=%u runs it again)\n", seed + (unsigned)i, seed + (unsigned)i);
+        wrong += stress(seed + (unsigned)i, 1500, &kept, &entered, &over, &most);
+    }
+    CHECK(wrong == 0, "random play against the model: %d runs differ", wrong);
+    CHECK(e || (kept > 50 && entered > 1000 && over > 0 && most > 3),
+          ".. which met the worker (%d blocks), entered it (%d), overflowed (%d), held up to %d voices", kept, entered, over, most);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     char tmp[] = "/tmp/insttestXXXXXX";
     if (argc == 4 && !strcmp(argv[1], "--inst-probe"))   /* (inst.c's probe runs this program) */
         return inst_probe_main(argv[2], argv[3]);
+    if (argc == 3 && !strcmp(argv[1], "--replaced"))
+        return replaced(argv[2]);
     if (!mkdtemp(tmp))
         return 2;
     printf("inst_test\n");
+    counter();
     scan(tmp);
     refusals();
+    choosers();
+    ends(tmp);
+#ifdef __linux__
+    {
+        char c[1400], self[600];
+        const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+        self[n > 0 ? n : 0] = 0;
+        snprintf(c, sizeof c, "cp '%s' %s/gone && %s/gone --replaced %s/gone 2>/dev/null | grep -q 'deleted.*: opened'", self, tmp, tmp, tmp);
+        CHECK(system(c) == 0, "a probe still runs when this program's own file was replaced (an update)");
+    }
+#endif
     playing();
     saved();
+    order();
     slow();
+    sweep();
+#ifndef OLD_INST
+    stresses();
+#endif
     pairs();
     races();
     inst_log_flush();

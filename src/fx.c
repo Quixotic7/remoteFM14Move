@@ -264,7 +264,8 @@ static int param_parse(fx_param_t *p, const char *h, const char *c, const char *
     if (p->step < 0)
         p->step = 0;
     if (kind == FX_INST)
-        fstr(h, c, "max_param", p->maxp, sizeof p->maxp);
+        if (fstr(h, c, "max_param", p->maxp, sizeof p->maxp) || !p->maxp[0])
+            fstr(h, c, "count_param", p->maxp, sizeof p->maxp);
     fstr(h, c, "unit", p->unit, sizeof p->unit);
     fstr(h, c, "display_format", fmt, sizeof fmt);
     if (fstr(h, c, "short_name", p->sname, sizeof p->sname) || !p->sname[0])
@@ -371,6 +372,8 @@ typedef struct {
     const char *levels, *chain;
     char seen[32][48];
     int nseen, kind;
+    char chose[32 * 5][48];     /* (FX_INST) every level's selector keys */
+    int nchose;
 } plan_t;
 /* an array's object element whose "key" is key (NULL none) */
 static const char *by_key(const char *arr, const char *key)
@@ -439,6 +442,9 @@ static void plan_level(plan_t *P, const char *lname, int depth)
     for (i = 0; i < 5; i++)   /* (a preset browser's keys: never a knob's) */
         if (mj_string(lv, SEL[i], sel[i], sizeof sel[i]))
             sel[i][0] = 0;
+    for (i = 0; P->kind == FX_INST && i < 5; i++)
+        if (sel[i][0] && P->nchose < (int)(sizeof P->chose / sizeof P->chose[0]))
+            cpy(P->chose[P->nchose++], sizeof P->chose[0], sel[i]);
     params = mj_find(lv, "params");
     if (params && *params != '[')
         params = NULL;
@@ -550,6 +556,12 @@ static void plan_parts(fx_mod_t *m, const char *h, const char *chain, int kind)
                     cell[n++] = idx;
             }
         add_pages(m, m->name, cell, n);
+    }
+    if (kind == FX_INST) {   /* (a key any level chooses by, wherever its own knob is) */
+        int i, k;
+        for (i = 0; i < m->np; i++)
+            for (k = 0; k < P->nchose; k++)
+                m->p[i].chooser |= !strcmp(m->p[i].key, P->chose[k]);
     }
     if (kind == RFM_MOVE_FX_AUDIO) {   /* (a wet / dry / mix: its send's default, 100 % wet, no dry) */
         int i;

@@ -19,6 +19,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -190,6 +193,16 @@ static void clean_params(fx_mod_t *f)
     }
     for (k = 0; k < f->npg; k++)
         ascii(f->pg[k].name, sizeof f->pg[k].name, f->pg[k].name);
+}
+int inst_chooser(const fx_param_t *p)
+{
+    static const char *const W[] = { "preset", "patch", "program", "bank", "sample", "file", "soundfont", "instrument",
+                                     "kit", "model", "rom" };
+    size_t i;
+    for (i = 0; i < sizeof W / sizeof W[0]; i++)
+        if (strcasestr(p->key, W[i]) || strcasestr(p->name, W[i]) || strcasestr(p->sname, W[i]))
+            return 1;
+    return p->chooser || p->maxp[0];
 }
 /* a module's folder: 0 listed (m filled), -1 not (why, for the log, "" nothing to say) */
 static int scan_one(inst_mod_t *m, const char *dir, const char *folder, char *why, size_t cap)
@@ -469,7 +482,7 @@ typedef struct {
     uint8_t kind, n, b[3];
     int16_t k;
     uint16_t v;
-    uint32_t frame;
+    uint32_t frame, era;                                 /* (era: an INST_AFTER starts one; all of it is after the last) */
 } ev_t;
 #define EVQ 1024
 #define HOLDQ 256
@@ -483,9 +496,11 @@ struct inst {
     /* engine -> render thread (filled between two blocks) */
     ev_t q[EVQ];
     int nq, q_over;                                      /* q_over: a message did not fit: every note let go */
+    uint32_t era;
     uint32_t changes, inputs;
     /* the render thread's */
-    uint8_t on[16][16];                                  /* the notes it holds (bits) */
+    uint8_t on[16][128];                                 /* each note's note-ons not let go yet (a module may have a
+                                                          * voice for each: all off gives as many note-offs) */
     uint8_t pedal[16];
     int locked[NP], lockv[NP];                           /* a lock holds it, and its value */
     char base[NP][VTEXT];                                /* .. the module's own text of the knob's value meanwhile */
@@ -521,8 +536,8 @@ int inst_held(const inst_t *x)
 {
     int c, i, n = 0;
     for (c = 0; c < 16; c++)
-        for (i = 0; i < 16; i++)
-            n += __builtin_popcount(x->on[c][i]);
+        for (i = 0; i < 128; i++)
+            n += x->on[c][i] != 0;
     return n;
 }
 int inst_locked(const inst_t *x)
@@ -535,26 +550,76 @@ int inst_locked(const inst_t *x)
 static int is_slow(const inst_mod_t *m, int k) { return __atomic_load_n(&m->slow[k], __ATOMIC_RELAXED); }
 
 /* ---- the engine's side: the queue */
-static void push(inst_t *x, const ev_t *e)
+/* what must keep the order it was asked in, whatever the frames say: one note's messages; a channel's pedal and all
+ * offs, and its notes. (A live note-off or an all off has frame 0, beside a step's note-on at frame 64: by frame alone
+ * the off would be first and the note stay on) */
+static int ends_notes(const ev_t *e) { return (e->b[0] & 0xF0) == 0xB0 && (e->b[1] == 64 || e->b[1] == 120 || e->b[1] == 123); }
+static int is_note(const ev_t *e) { return (e->b[0] & 0xF0) == 0x80 || (e->b[0] & 0xF0) == 0x90; }
+static int bound(const ev_t *a, const ev_t *b)
 {
-    int i;
-    if (x->nq >= EVQ) {
-        /* full (a flood: far past what a block can hold): a knob or a lock takes the place of its older one when there
-         * is one, or of a message's; a message is lost, and then every note is let go: none can stay on, no lock */
-        x->q_over = 1;
-        if (e->kind == EV_MIDI)
-            return;
-        for (i = 0; i < x->nq; i++)
-            if (x->q[i].kind == EV_MIDI || (x->q[i].k == e->k && (x->q[i].kind == EV_SET) == (e->kind == EV_SET)))
-                break;
-        if (i == x->nq)
-            return;                                      /* (1024 knobs and locks of 128 parameters: one always is) */
-        memmove(&x->q[i], &x->q[i + 1], (size_t)(x->nq - i - 1) * sizeof x->q[0]);
-        x->nq--;
+    if (a->kind != EV_MIDI || b->kind != EV_MIDI || (a->b[0] & 15) != (b->b[0] & 15))
+        return 0;
+    return is_note(a) && is_note(b) ? a->b[1] == b->b[1] : (is_note(a) || ends_notes(a)) && (is_note(b) || ends_notes(b));
+}
+/* full (a flood: far past what a block can hold): room for e, or 0 (e is not kept). A knob's or a lock's one that a
+ * later one (by frame, as they will be applied: e among them, or e itself) replaces anyway; else a message that lets nothing go (the last thing to be lost is what ends a note); else, for a
+ * knob, a lock or an off, the oldest message. A message was lost: every note is let go after this block, so none can
+ * stay on. There is always room for a lock's free: 1024 knobs and locks of 128 parameters have one to replace */
+static int make_room(inst_t *x, const ev_t *e)
+{
+    uint8_t seen[2][(NP + 7) / 8];
+    int i, gone = -1, placed = e->kind == EV_MIDI;
+    memset(seen, 0, sizeof seen);
+    for (i = x->nq - 1; i >= -1 && gone < 0; i--) {
+        const ev_t *q = &x->q[i < 0 ? 0 : i];
+        if (!placed && (i < 0 || q->era < e->era || (q->era == e->era && q->frame <= e->frame))) {
+            uint8_t *s = &seen[e->kind == EV_SET][e->k >> 3];   /* (here is e's place) */
+            if (*s >> (e->k & 7) & 1)
+                return 0;                                /* (a later one is there: nothing of e would stay) */
+            *s = (uint8_t)(*s | 1u << (e->k & 7));
+            placed = 1;
+        }
+        if (i < 0)
+            break;
+        if (q->kind == EV_MIDI)
+            continue;
+        if (seen[q->kind == EV_SET][q->k >> 3] >> (q->k & 7) & 1)
+            gone = i;
+        seen[q->kind == EV_SET][q->k >> 3] |= (uint8_t)(1u << (q->k & 7));
     }
-    for (i = x->nq; i > 0 && x->q[i - 1].frame > e->frame; i--)   /* (by frame; the same frame: as they came) */
+    if (gone < 0) {
+        x->q_over = 1;
+        if (e->kind == EV_MIDI && !((is_note(e) && ((e->b[0] & 0xF0) == 0x80 || !e->b[2])) || ends_notes(e)))
+            return 0;
+        for (i = 0; i < x->nq && gone < 0; i++)
+            if (x->q[i].kind == EV_MIDI && !is_note(&x->q[i]) && !ends_notes(&x->q[i]))
+                gone = i;
+        for (i = 0; i < x->nq && gone < 0; i++)
+            if (x->q[i].kind == EV_MIDI)
+                gone = i;
+        if (gone < 0)
+            return 0;
+    }
+    memmove(&x->q[gone], &x->q[gone + 1], (size_t)(x->nq - gone - 1) * sizeof x->q[0]);
+    x->nq--;
+    return 1;
+}
+static void push(inst_t *x, const ev_t *e0)
+{
+    ev_t e = *e0;
+    int i;
+    if (e.frame == INST_AFTER)                           /* after all that is queued, before all that will be */
+        x->era++, e.frame = 0;
+    e.era = x->era;
+    if (x->nq >= EVQ && !make_room(x, &e))
+        return;
+    for (i = 0; i < x->nq; i++)                          /* (never before one it is bound to: at its frame then) */
+        if (x->q[i].era == e.era && x->q[i].frame > e.frame && bound(&x->q[i], &e))
+            e.frame = x->q[i].frame;
+    /* by frame; the same frame: as they came */
+    for (i = x->nq; i > 0 && x->q[i - 1].era == e.era && x->q[i - 1].frame > e.frame; i--)
         x->q[i] = x->q[i - 1];
-    x->q[i] = *e;
+    x->q[i] = e;
     x->nq++;
 }
 void inst_midi(inst_t *x, const uint8_t *b, int n, uint32_t frame)
@@ -592,7 +657,8 @@ void inst_all_off(inst_t *x)
     int c;
     for (c = 0; c < 16; c++) {
         const uint8_t m[3] = { (uint8_t)(0xB0 | c), 123, 0 };
-        inst_midi(x, m, 3, 0);
+        inst_midi(x, m, 3, 0);                           /* (bound: after every note-on asked before it; the
+                                                          * locks keep their frames) */
     }
 }
 
@@ -627,25 +693,26 @@ static void note_track(inst_t *x, const uint8_t *b, int n)
 {
     const int c = b[0] & 15, st = b[0] & 0xF0, d = n > 1 ? b[1] & 127 : 0, v = n > 2 ? b[2] : 0;
     if (st == 0x90 && v)
-        x->on[c][d >> 3] = (uint8_t)(x->on[c][d >> 3] | 1u << (d & 7));
+        x->on[c][d] = (uint8_t)(x->on[c][d] < 255 ? x->on[c][d] + 1 : 255);
     else if (st == 0x80 || st == 0x90)
-        x->on[c][d >> 3] = (uint8_t)(x->on[c][d >> 3] & ~(1u << (d & 7)));
+        x->on[c][d] = (uint8_t)(x->on[c][d] ? x->on[c][d] - 1 : 0);
     else if (st == 0xB0 && (d == 123 || d == 120))
         memset(x->on[c], 0, sizeof x->on[c]);
     else if (st == 0xB0 && d == 64)
         x->pedal[c] = v >= 64;
 }
-/* a message to the module. "All notes off" is given as each held note's own note-off too: a module need not know CC
- * 123 (several do not), and a note must never stay on */
+/* a message to the module. "All notes off" is given as each held note's own note-offs too, one for each note-on, and
+ * the pedal up: a module need not know CC 123 (several do not), and a note must never stay on */
 static void give(inst_t *x, const uint8_t *b, int n)
 {
     if ((b[0] & 0xF0) == 0xB0 && n == 3 && (b[1] == 123 || b[1] == 120)) {
         const int c = b[0] & 15;
         int d;
         for (d = 0; d < 128; d++)
-            if (x->on[c][d >> 3] >> (d & 7) & 1) {
+            while (x->on[c][d]) {
                 const uint8_t off[3] = { (uint8_t)(0x80 | c), (uint8_t)d, 0 };
                 call_midi(x, off, 3);
+                x->on[c][d]--;
             }
         if (x->pedal[c]) {
             const uint8_t up[3] = { (uint8_t)(0xB0 | c), 64, 0 };
@@ -717,8 +784,8 @@ static void do_lock(inst_t *x, int k, int v)
     }
     if (!x->locked[k]) {                                 /* the knob's own value, in the module's own text (exact) */
         char b[VTEXT];
-        if (call_get(x, x->mod->fx.p[k].key, b, sizeof b) <= 0 && wire(x->mod, k, x->val[k], b, sizeof b) < 0)
-            return;
+        if (call_get(x, x->mod->fx.p[k].key, b, sizeof b) <= 0)
+            return;                                      /* (it does not say it, though it did in the probe: no lock) */
         snprintf(x->base[k], sizeof x->base[k], "%s", b);
         x->locked[k] = 1;
     }
@@ -837,7 +904,7 @@ void inst_render(inst_t *x, int16_t *out)
         if (x->q_over)
             x->hold_over = 1;
         x->q_over = 0;
-        x->st.muted++;
+        x->st.muted++, x->st.kept++;
         return;
     }
     pthread_mutex_lock(x->mod->mu);
@@ -919,11 +986,15 @@ static long image(inst_t *x)
 long inst_turn(inst_t *x, const uint8_t **img)
 {
     long n;
+    int k;
     *img = NULL;
     if (__atomic_load_n(&x->owner, __ATOMIC_ACQUIRE) != OWN_RENDER || x->muted || x->npend)
         return 0;
     pthread_mutex_lock(x->mod->mu);
     drain(x);                                            /* (what was asked before this moment is in it) */
+    for (k = 0; k < x->mod->fx.np; k++)
+        if (x->locked[k] && is_slow(x->mod, k))          /* (slow since, in another instance: the worker's to let go) */
+            do_free(x, k);
     n = x->npend ? 0 : image(x);                         /* (a slow one among them: it is not in it yet) */
     pthread_mutex_unlock(x->mod->mu);
     if (n > 0)
@@ -949,62 +1020,100 @@ static int tids(int *t, int max)
     return n;
 }
 #endif
-static int cmp_text(const char *a, const char *b) { return a && b && !strcmp(a, b); }
-/* the sound into a new instance: 0 taken; -1 not (why) */
+#ifdef __linux__
+static int same_name(int tid)                            /* a thread has this one's name (what it starts inherits it) */
+{
+    char p[64], mine[32] = "", its[32] = "";
+    FILE *f;
+    snprintf(p, sizeof p, "/proc/self/task/%d/comm", tid);
+    if ((f = fopen(p, "r"))) {
+        if (!fgets(its, sizeof its, f))
+            its[0] = 0;
+        fclose(f);
+    }
+    if ((f = fopen("/proc/thread-self/comm", "r"))) {
+        if (!fgets(mine, sizeof mine, f))
+            mine[0] = 0;
+        fclose(f);
+    }
+    return its[0] && !strcmp(its, mine);
+}
+#endif
+/* the module's own word that something is wrong with it */
+static int said_error(inst_t *x, char *why, size_t cap)
+{
+    char e[160];
+    int n;
+    memset(e, 0, sizeof e);
+    if (!x->api->get_error || (n = x->api->get_error(x->p, e, (int)sizeof e)) <= 0)
+        return 0;
+    e[sizeof e - 1] = 0;
+    if (!e[0])
+        return 0;
+    ascii(e, sizeof e, e);
+    snprintf(why, cap, "its own error after its stored sound: %.100s", e);
+    return 1;
+}
+/* the sound into a new instance: 0 taken (it says the very same); 1 not known (it says something else: another way to
+ * write it, or it did not take it; that is no proof of either); -1 certainly not (the module's own error; why) */
 static int restore(inst_t *x, const char *text, int kind, char *why, size_t cap)
 {
+    int same = 1;
     if (kind == INST_K_PARAMS) {
         const char *p = text;
         while (*p) {
             const char *e = strchr(p, '\n'), *eq = memchr(p, '=', e ? (size_t)(e - p) : strlen(p));
-            char key[VTEXT], v[VTEXT];
-            int k;
+            char key[VTEXT], v[VTEXT], now[VTEXT];
+            int k, got = 0;
             if (!e)
                 e = p + strlen(p);
             if (eq && eq < e && (size_t)(eq - p) < sizeof key && (size_t)(e - eq - 1) < sizeof v) {
                 snprintf(key, sizeof key, "%.*s", (int)(eq - p), p);
                 snprintf(v, sizeof v, "%.*s", (int)(e - eq - 1), eq + 1);
                 for (k = 0; k < x->mod->fx.np; k++)      /* (only its own parameters, never another key) */
-                    if (!strcmp(x->mod->fx.p[k].key, key))
+                    if (!strcmp(x->mod->fx.p[k].key, key)) {
                         call_set(x, key, v);
+                        got = call_get(x, key, now, sizeof now) > 0 && !strcmp(now, v);
+                    }
             }
+            same &= got;
             p = *e ? e + 1 : e;
         }
-        return 0;
-    }
-    {
-        char *was = malloc(INST_STATE_MAX + 1), *now = malloc(INST_STATE_MAX + 1);
+    } else {
+        char *was = malloc(INST_STATE_MAX + 1), *now = malloc(INST_STATE_MAX + 1), *last = malloc(INST_STATE_MAX + 1);
         int16_t blk[2 * INST_BLOCK];
-        int t, ok = 0, b;
-        if (!was || !now) {
-            free(was), free(now);
+        int t, b, still = 0;
+        if (!was || !now || !last) {
+            free(was), free(now), free(last);
             snprintf(why, cap, "no memory");
             return -1;
         }
         if (call_get(x, "state", was, INST_STATE_MAX + 1) <= 0)
             was[0] = 0;
         call_set(x, "state", text);
-        /* taken: it says what it was given, or anything but a new instance's sound. A module may load on a thread of
-         * its own: up to a second */
-        for (t = 0; t < 50 && !ok; t++) {
-            if (call_get(x, "state", now, INST_STATE_MAX + 1) > 0)
-                ok = cmp_text(now, text) || !cmp_text(now, was);
-            if (!ok) {
-                /* (one that loads as it renders; never beside another instance of it: skipped while one does, and a
-                 * block at a time, so that one never waits longer than a block, at its priority) */
-                for (b = 0; b < 4; b++)
-                    if (pthread_mutex_trylock(x->mod->mu) == 0) {
-                        x->api->render_block(x->p, blk, INST_BLOCK);
-                        pthread_mutex_unlock(x->mod->mu);
-                    }
-                ms_sleep(20);
-            }
+        /* a module may load on a thread of its own: until it says what it was given, or something that is not a new
+         * instance's and stays the same (60 ms), at most a second */
+        for (same = t = 0, last[0] = 0; t < 50; t++) {
+            if (call_get(x, "state", now, INST_STATE_MAX + 1) <= 0)
+                now[0] = 0;
+            if ((same = !strcmp(now, text)) || !text[0])
+                break;
+            still = now[0] && !strcmp(now, last) && strcmp(now, was) ? still + 1 : 0;
+            if (still >= 3)
+                break;
+            memcpy(last, now, strlen(now) + 1);
+            /* (one that loads as it renders; never beside another instance of it: skipped while one does, and a
+             * block at a time, so that one never waits longer than a block, at its priority) */
+            for (b = 0; b < 4; b++)
+                if (pthread_mutex_trylock(x->mod->mu) == 0) {
+                    x->api->render_block(x->p, blk, INST_BLOCK);
+                    pthread_mutex_unlock(x->mod->mu);
+                }
+            ms_sleep(20);
         }
-        free(was), free(now);
-        if (!ok)
-            snprintf(why, cap, "it did not take its stored sound");
-        return ok ? 0 : -1;
+        free(was), free(now), free(last);
     }
+    return said_error(x, why, cap) ? -1 : !same;
 }
 /* the module in this process: dlopen and its init, once (two instances share them) */
 static int load(inst_mod_t *m, char *err, size_t cap)
@@ -1072,7 +1181,7 @@ inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask
     }
     if (img && !(text = inst_img_text(img, n, m->id, &kind, why, sizeof why))) {
         snprintf(err, cap, "its stored sound was not read: %s", why);
-        *bad = 1;
+        *bad = INST_BAD;
         return NULL;
     }
     if (probe(m, err, cap) != 0) {
@@ -1118,7 +1227,10 @@ inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask
             struct sched_param sp = { .sched_priority = 0 };
             for (j = 0; j < nb && before[j] != after[i]; j++)
                 ;
-            if (j == nb && (sched_getscheduler(after[i]) == SCHED_FIFO || sched_getscheduler(after[i]) == SCHED_RR)) {
+            /* (a new thread has this one's name; the host's own, which another of its threads may start meanwhile, a
+             * firmware's core 1 say, never: they are left alone) */
+            if (j == nb && same_name(after[i]) &&
+                (sched_getscheduler(after[i]) == SCHED_FIFO || sched_getscheduler(after[i]) == SCHED_RR)) {
                 fprintf(stderr, "inst: %s: its thread %d was real time: put back (%s)\n", m->mid, after[i],
                         sched_setscheduler(after[i], SCHED_OTHER, &sp) == 0 ? "done" : strerror(errno));
             }
@@ -1134,12 +1246,18 @@ inst_t *inst_open(inst_mod_t *m, const uint8_t *img, size_t n, unsigned cpu_mask
         snprintf(err, cap, "%s: create_instance failed", m->mid);
         goto fail;
     }
-    if (text && restore(x, text, kind, why, sizeof why) != 0) {
-        snprintf(err, cap, "%s: %s", m->mid, why);
-        *bad = 1;
-        goto fail;
+    if (text) {
+        const int r = restore(x, text, kind, why, sizeof why);
+        if (r < 0) {
+            snprintf(err, cap, "%s: %s", m->mid, why);
+            *bad = INST_BAD;
+            goto fail;
+        }
+        *bad = r ? INST_UNSURE : 0;
     }
     first_vals(x);
+    if (text)                                            /* (what loads on a thread of its own: read again in 1 s) */
+        x->val_wait = 344, x->val_k = 0;
     if (pthread_create(&x->thr, NULL, worker_main, x) != 0) {   /* (as this thread: SCHED_OTHER) */
         snprintf(err, cap, "no thread for %s", m->mid);
         goto fail;
@@ -1187,8 +1305,9 @@ long inst_close(inst_t *x, uint8_t **img)
 /* The child: one line a thing found, to descriptor 3 ("stage create", "ok", "p <index> <lock 0|1> <us>" ..); the
  * module's two texts on one line each after their length ("hier <bytes>\n=<text>\n"; their line breaks as spaces), so
  * nothing in them can look like a line of ours ("ok"). The host reads it all and judges */
-#define PROBE_MS 15000                                   /* to "ok" (a module may read its sounds) */
-#define SWEEP_MS 8000                                    /* .. then the parameters, as many as fit */
+int inst_probe_ms = 15000;                               /* to "ok" (a module may read its sounds) */
+int inst_sweep_ms = 8000;                                /* .. then the parameters, as many as fit: the child ends it */
+int inst_grace_ms = 12000;                               /* .. and one call more than that is a hang: refused */
 #define TEXT_MAX 60000
 #define PROBE_OUT (1 << 18)
 
@@ -1226,6 +1345,14 @@ int inst_probe_main(const char *dir, const char *so)
     if (!(g_po = fdopen(3, "w")))
         return 9;
     setrlimit(RLIMIT_CORE, &rl);
+#ifdef __linux__
+    prctl(PR_SET_PDEATHSIG, SIGKILL);                    /* (a hung one does not outlive the host) */
+    {   /* out of memory: this process is the one to end, not the host */
+        FILE *f = fopen("/proc/self/oom_score_adj", "w");
+        if (f)
+            fputs("1000", f), fclose(f);
+    }
+#endif
     if (!slash || chdir("/") != 0)
         return 9;
     snprintf(parent, sizeof parent, "%.*s", (int)(slash - dir), dir);
@@ -1341,11 +1468,12 @@ int inst_probe_main(const char *dir, const char *so)
     {
         static int good[NP];
         static uint32_t took[NP];
+        const uint64_t t0 = now_ns(), lim = (uint64_t)inst_sweep_ms * 1000000u;
         int pass;
         for (k = 0; k < m.fx.np; k++)
             good[k] = 1;
         for (pass = 0; pass < 2; pass++)
-            for (k = 0; k < m.fx.np; k++) {
+            for (k = 0; k < m.fx.np && now_ns() - t0 < lim; k++) {   /* (out of time: the rest have no locks) */
                 static char all[NP][VTEXT];
                 char own[VTEXT], v[VTEXT];
                 uint64_t t1, t2;
@@ -1397,21 +1525,27 @@ int inst_probe_main(const char *dir, const char *so)
 }
 
 /* the host's side: the child run, its answer read and judged */
+#ifndef PROBE_EXE
+#define PROBE_EXE "/proc/self/exe"
+#endif
 static char *probe_run(inst_mod_t *m, size_t *len, int *status, int *hung)
 {
     char exe[600], *argv[5], *out = malloc(PROBE_OUT + 1);
     posix_spawn_file_actions_t fa;
     int fd[2], okd = 0, st = 0, done = 0;
-    uint64_t t0 = now_ns(), limit = (uint64_t)PROBE_MS * 1000000u;
+    uint64_t t0 = now_ns(), limit = (uint64_t)inst_probe_ms * 1000000u;
     size_t n = 0;
     ssize_t k = readlink("/proc/self/exe", exe, sizeof exe - 1);
     pid_t pid;
     *hung = 0, *status = -1, *len = 0;
+    if (out)
+        out[0] = 0;
     if (!out || k <= 0 || pipe2(fd, O_CLOEXEC) != 0) {
         free(out);
         return NULL;
     }
-    exe[k] = 0;
+    exe[k] = 0;                                          /* (its name only: an update may have replaced this file, then
+                                                          * the link ends in " (deleted)"; the link itself still runs) */
     argv[0] = exe, argv[1] = "--inst-probe", argv[2] = m->fx.dir, argv[3] = m->fx.so, argv[4] = NULL;
     posix_spawn_file_actions_init(&fa);
     /* only the pipe, as 3: the sockets, files and SPI device this process has open are closed in the child */
@@ -1422,7 +1556,8 @@ static char *probe_run(inst_mod_t *m, size_t *len, int *status, int *hung)
 #if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
     posix_spawn_file_actions_addclosefrom_np(&fa, 4);
 #endif
-    if (posix_spawn(&pid, exe, &fa, NULL, argv, environ) != 0) {
+    if ((k = posix_spawn(&pid, PROBE_EXE, &fa, NULL, argv, environ)) != 0) {
+        fprintf(stderr, "inst: the probe cannot start: %s\n", strerror((int)k));
         posix_spawn_file_actions_destroy(&fa);
         close(fd[0]), close(fd[1]);
         free(out);
@@ -1435,7 +1570,7 @@ static char *probe_run(inst_mod_t *m, size_t *len, int *status, int *hung)
         const uint64_t el = now_ns() - t0;
         ssize_t r;
         if (el >= limit) {
-            *hung = !okd;                                /* (past "ok" only the sweep was cut short) */
+            *hung = 1;                                   /* (the sweep ends itself: past "ok" too one call hung) */
             kill(pid, SIGKILL);
             break;
         }
@@ -1449,7 +1584,7 @@ static char *probe_run(inst_mod_t *m, size_t *len, int *status, int *hung)
         out[n] = 0;
         if (!okd && (strstr(out, "\nok\n"))) {
             okd = 1;
-            t0 = now_ns(), limit = (uint64_t)SWEEP_MS * 1000000u;
+            t0 = now_ns(), limit = (uint64_t)(inst_sweep_ms + inst_grace_ms) * 1000000u;
         }
     }
     close(fd[0]);
@@ -1494,9 +1629,15 @@ static int probe(inst_mod_t *m, char *err, size_t cap)
         snprintf(err, cap, "%s could not be tried: refused", m->mid);
         return -1;                                       /* (not marked: tried again when asked again) */
     }
+    /* passed: its success line, its last line, an exit of 0 and nothing cut short; anything else is refused (a signal,
+     * another exit, a hang, an exit of 0 from inside the module), in the sweep too */
     ok = strstr(out, "\nok\n");
+    if (ok && (hung || !WIFEXITED(st) || WEXITSTATUS(st) != 0 || len < 5 || memcmp(out + len - 5, "\nend\n", 5))) {
+        snprintf(stage, sizeof stage, "its parameters");
+        ok = NULL;
+    }
     if (!ok) {
-        char *p = out, *f = strstr(out, "\nfail ");
+        char *p = strcmp(stage, "start") ? out + len : out, *f = p == out ? strstr(out, "\nfail ") : NULL;
         while ((p = strstr(p, "stage ")) != NULL)
             snprintf(stage, sizeof stage, "%.*s", (int)strcspn(p + 6, "\n"), p + 6), p += 6;
         if (hung)
@@ -1531,7 +1672,8 @@ static int probe(inst_mod_t *m, char *err, size_t cap)
         else if (sscanf(line, "state %d", &l) == 1)
             m->state_ok = l == 1;
         else if (sscanf(line, "p %d %d %llu", &k, &l, &us) == 3 && k >= 0 && k < m->fx.np) {
-            m->lock_ok[k] = l == 1 && us <= INST_SLOW_US && !is_slow(m, k);
+            m->back_ok[k] = l == 1;
+            m->lock_ok[k] = l == 1 && us <= INST_SLOW_US && !is_slow(m, k) && !inst_chooser(&m->fx.p[k]);
             if (us > INST_SLOW_US)
                 __atomic_store_n(&m->slow[k], 1, __ATOMIC_RELAXED);
         }

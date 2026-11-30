@@ -54,6 +54,8 @@ typedef struct {
     int dec;                    /* .. with this many decimals */
     char maxp[48];              /* (FX_INST) the key whose value is how many there are ("max_param", a preset list's
                                  * count_param), "" none */
+    int chooser;                /* (FX_INST) a level names it as its list_param, count_param .. (any level), or how many
+                                 * values it has is asked for: never locked (inst.c) */
 } fx_param_t;
 typedef struct {
     char name[32];              /* the level's name, "Name 2" for its second page */

@@ -337,7 +337,8 @@ FXM_SO := $(FXM)/midi_fx/arp/dsp.so $(FXM)/midi_fx/chord/dsp.so $(FXM)/audio_fx/
           $(FXM)/audio_fx/crashfx/crashfx.so $(FXM)/audio_fx/hogfx/hogfx.so \
           $(FXM)/audio_fx/slowfx/slowfx.so $(FXM)/audio_fx/pagesfx/pagesfx.so
 # (and Schwung instruments of our own, tests/fxmods/sound_generators: what each one is for is in its source)
-FXM_SG := $(patsubst %,$(FXM)/sound_generators/%/dsp.so,testsine testcrash testhang testhog testbare testpars testdyn)
+FXM_SG := $(patsubst %,$(FXM)/sound_generators/%/dsp.so,testsine testcrash testhang testhog testbare testpars testdyn \
+            testpoly testfool testend)
 in-fxmods: $(FXM_SO) $(FXM_SG)
 $(FXM)/sound_generators/%/dsp.so: tests/fxmods/sound_generators/%/*.c tests/fxmods/sound_generators/%/module.json \
                                   tests/fxmods/sound_generators/guard.h

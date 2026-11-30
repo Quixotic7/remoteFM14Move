@@ -1,0 +1,31 @@
+{
+ "id": "testend",
+ "name": "End Test",
+ "abbrev": "EN",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "api_version": 2,
+ "capabilities": {
+  "component_type": "sound_generator",
+  "ui_hierarchy": {
+   "levels": {
+    "root": {
+     "name": "Main",
+     "knobs": [
+      "go"
+     ],
+     "params": [
+      {
+       "key": "go",
+       "name": "Go",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

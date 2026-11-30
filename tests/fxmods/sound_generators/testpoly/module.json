@@ -1,0 +1,67 @@
+{
+ "id": "testpoly",
+ "name": "Poly Test",
+ "abbrev": "PO",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "api_version": 2,
+ "capabilities": {
+  "component_type": "sound_generator",
+  "ui_hierarchy": {
+   "levels": {
+    "root": {
+     "name": "Main",
+     "knobs": [
+      "p0",
+      "p1",
+      "p2",
+      "p3",
+      "slowp"
+     ],
+     "params": [
+      {
+       "key": "p0",
+       "name": "Value 0",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "p1",
+       "name": "Value 1",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "p2",
+       "name": "Value 2",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "p3",
+       "name": "Value 3",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "slowp",
+       "name": "Slow One",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

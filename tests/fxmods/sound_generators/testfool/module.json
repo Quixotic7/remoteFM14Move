@@ -1,0 +1,118 @@
+{
+ "id": "testfool",
+ "name": "Fool Test",
+ "abbrev": "FO",
+ "version": "0.1",
+ "dsp": "dsp.so",
+ "api_version": 2,
+ "capabilities": {
+  "component_type": "sound_generator",
+  "ui_hierarchy": {
+   "levels": {
+    "root": {
+     "name": "Main",
+     "list_param": "which",
+     "count_param": "n_which",
+     "knobs": [
+      "cutoff",
+      "engine",
+      "PROGRAM",
+      "userBank2",
+      "soundFontIdx",
+      "chrome",
+      "howmany"
+     ],
+     "params": [
+      {
+       "key": "cutoff",
+       "name": "Cutoff",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "engine",
+       "name": "Engine",
+       "type": "int",
+       "min": 0,
+       "max": 23,
+       "default": 0
+      },
+      {
+       "key": "PROGRAM",
+       "name": "Prg",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "userBank2",
+       "name": "U",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "soundFontIdx",
+       "name": "S",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "chrome",
+       "name": "Shine",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "key": "howmany",
+       "name": "My Presets",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      },
+      {
+       "level": "two"
+      }
+     ]
+    },
+    "two": {
+     "name": "Two",
+     "knobs": [
+      "pick",
+      "vari",
+      "n_which"
+     ],
+     "list_param": "pick",
+     "params": [
+      {
+       "key": "vari",
+       "name": "Variation",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0,
+       "max_param": "n_vari"
+      },
+      {
+       "key": "n_which",
+       "name": "Count",
+       "type": "int",
+       "min": 0,
+       "max": 100,
+       "default": 0
+      }
+     ]
+    }
+   }
+  }
+ }
+}

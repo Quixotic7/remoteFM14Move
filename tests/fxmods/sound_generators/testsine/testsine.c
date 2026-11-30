@@ -2,9 +2,9 @@
 /* A test instrument: a sine a held note, only its own note-off ends it (CC 123 does nothing here, as in several real
  * ones: a lost note-off is heard for ever). level (its loudness), wave (a word; 3 an octave up), tone (an octave of
  * pitch), preset 0..200 (it sets level and tone too: no locks), slowp (60 ms a set), state as text; a state with "bad"
- * in it is not taken. "notes": how many it holds; "races": guard.h's */
+ * in it is not taken, one with "broken" is its own error (get_error). "notes": how many it holds; "races": guard.h's */
 #include "../guard.h"
-typedef struct { int busy, on[128], preset, wave, slowp, sets; float level, tone, ph[128]; } s_t;
+typedef struct { int broken, busy, on[128], preset, wave, slowp, sets; float level, tone, ph[128]; } s_t;
 static const host_api_v1_t *H;
 static const char *const W[4] = { "Sine", "Soft", "Hard", "Octave Up Sine" };
 static void *create(const char *d, const char *j)
@@ -41,6 +41,7 @@ static void set(void *i, const char *k, const char *v)
             if (!strcmp(v, W[w])) s->wave = w;
     } else if (!strcmp(k, "preset")) s->preset = atoi(v), s->level = (float)s->preset / 200.0f, s->tone = 0;
     else if (!strcmp(k, "slowp")) g_nap(60), s->slowp = atoi(v);
+    else if (!strcmp(k, "state") && strstr(v, "broken")) s->broken = 1;
     else if (!strcmp(k, "state") && !strstr(v, "bad")) {
         float l = 0, t = 0;
         int p = 0, wv = 0, sp = 0;
@@ -69,6 +70,7 @@ static int get(void *i, const char *k, char *b, int n)
     g_out(&s->busy);
     return r;
 }
+static int error_(void *i, char *b, int n) { return ((s_t *)i)->broken ? snprintf(b, (size_t)n, "no such\twave") : 0; }
 static void render(void *i, int16_t *o, int n)
 {
     s_t *s = i;
@@ -90,5 +92,5 @@ static void render(void *i, int16_t *o, int n)
     g_rout();
     g_out(&s->busy);
 }
-static plugin_api_v2_t API = { MOVE_PLUGIN_API_VERSION_2, create, destroy, midi, set, get, NULL, render };
+static plugin_api_v2_t API = { MOVE_PLUGIN_API_VERSION_2, create, destroy, midi, set, get, error_, render };
 plugin_api_v2_t *move_plugin_init_v2(const host_api_v1_t *h) { H = h; return &API; }
