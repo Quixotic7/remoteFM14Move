@@ -1595,6 +1595,7 @@ int inst_probe_main(const char *dir, const char *so)
      * look harmless. A preset among the ones moved sets some of them again, so a second pass tries the good ones once
      * more without moving the bad ones the first found (two such parameters cannot hide each other). Only what passed
      * all is said: a sweep cut short says nothing of the rest, and they have no locks */
+    say("stage made again\n");
     if (a.api->destroy_instance)
         a.api->destroy_instance(a.p);
     if (!(a.p = a.api->create_instance(dir, NULL))) {
@@ -1657,6 +1658,7 @@ int inst_probe_main(const char *dir, const char *so)
                         ok = 0;
                         break;
                     }
+                    say("stage its parameters: %s %s\n", m.fx.p[k].key, v);   /* (a crash or a hang says where) */
                     t1 = call_set(&a, m.fx.p[k].key, v);
                     for (i = 0; i < 2; i++)
                         a.api->render_block(a.p, blk, INST_BLOCK);
@@ -1680,6 +1682,7 @@ int inst_probe_main(const char *dir, const char *so)
                         ok = call_get(&a, "state", s1, INST_STATE_MAX + 1) > 0 && !strcmp(s0, s1);
                 }
                 if (!pass && good[k] && !ok) {           /* (what it did is not the next one's) */
+                    say("stage made again after %s\n", m.fx.p[k].key);
                     if (a.api->destroy_instance)
                         a.api->destroy_instance(a.p);
                     if (!(a.p = a.api->create_instance(dir, NULL))) {
@@ -1820,7 +1823,7 @@ static char *text_after(char *out, const char *tag, size_t len)   /* "tag <bytes
 }
 static int probe(inst_mod_t *m, char *err, size_t cap)
 {
-    char *out, *line, *save = NULL, *ok, *hier, *chain, stage[32] = "start";
+    char *out, *line, *save = NULL, *ok, *hier, *chain, stage[140] = "start";
     size_t len;
     int st, hung, k;
     if (m->probed) {
@@ -1836,13 +1839,14 @@ static int probe(inst_mod_t *m, char *err, size_t cap)
      * another exit, a hang, an exit of 0 from inside the module), in the sweep too */
     ok = strstr(out, "\nok\n");
     if (ok && (hung || !WIFEXITED(st) || WEXITSTATUS(st) != 0 || len < 5 || memcmp(out + len - 5, "\nend\n", 5))) {
-        snprintf(stage, sizeof stage, "its parameters");
         ok = NULL;
     }
     if (!ok) {
-        char *p = strcmp(stage, "start") ? out + len : out, *f = p == out ? strstr(out, "\nfail ") : NULL;
-        while ((p = strstr(p, "stage ")) != NULL)
-            snprintf(stage, sizeof stage, "%.*s", (int)strcspn(p + 6, "\n"), p + 6), p += 6;
+        char *p = out, *f = strstr(out, "\nfail ");
+        if (!strncmp(out, "stage ", 6))
+            snprintf(stage, sizeof stage, "%.*s", (int)strcspn(out + 6, "\n"), out + 6);
+        while ((p = strstr(p, "\nstage ")) != NULL)      /* (a line of its own: never in the module's texts) */
+            snprintf(stage, sizeof stage, "%.*s", (int)strcspn(p + 7, "\n"), p + 7), p += 7;
         if (hung)
             snprintf(m->why, sizeof m->why, "%s hung as it was tried (%s)", m->mid, stage);
         else if (f)

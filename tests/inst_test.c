@@ -810,7 +810,9 @@ static void lossy(void)
     long n;
     inst_t *x = must(open_("sw-testlossy", NULL, 0, &bad, err), err);
     inst_mod_t *m = mod("sw-testlossy");
-    CHECK(m->lossy && !mod("sw-testpoly")->lossy && !mod("sw-testpads")->lossy, "a state that loses a value is found; others' do not");
+    /* (testpads' state has only its master: its dense, which may be locked, is lost too) */
+    CHECK(m->lossy && mod("sw-testpads")->lossy && !mod("sw-testpoly")->lossy && !mod("sw-testsine")->lossy,
+          "a state that loses a value is found; others' do not");
     inst_set(x, par(m, "volume"), 56), inst_set(x, par(m, "tone"), 33);
     inst_render(x, blk);
     n = inst_close(x, &img);
