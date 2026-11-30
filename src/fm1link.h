@@ -53,7 +53,8 @@ int fm1link_init(const fm1link_cfg_t *cfg);
 void fm1link_plug_screen(uint16_t *lcd);
 /* once a loop: USB-A in, the session, the active slot's screen and LEDs out. fw: the active slot's firmware (NULL:
  * none, a dark panel) */
-void fm1link_tick(uint32_t now, int slot, fw_t *fw);
+void fm1link_tick(uint32_t now, int slot, fw_t *fw, int plug);   /* plug 1 with no fw: an instrument plays there (no
+                                                          * panel): the plug screen; no key goes through */
 /* 1 once after the link came or went (the engine tells the page and the Move) */
 int fm1link_changed(void);
 /* {"linked":..,"link":"wifi"|"usb"|"","addr":..,"wifi":"off"|"searching"|"connecting"|"connected","state":..,

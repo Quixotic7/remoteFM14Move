@@ -1803,8 +1803,9 @@ static void inst_leave(int s)
 }
 /* each turn of the loop, between blocks: its values to the core, what is slow, its sound saved (2 s after its last
  * change, 30 s while it is only played, at once when due); a project's instrument on its way: the core told so */
-static void inst_tick(uint32_t now)
+static void inst_tick(void)
 {
+    const uint32_t now = now_ms();   /* (not the loop's: what is compared with it was set since) */
     int s;
     if (g_inst_flush) {
         g_inst_flush = 0;
@@ -3028,10 +3029,12 @@ static void do_deferred(void)
             g_defer[kept++] = g_defer[k];   /* (after one of this slot's that waits) */
             continue;
         }
+        if (state && id[0] && (SL[s].in || inst_id(id)) && !slot_is(s, id))
+            continue;   /* (asked of another one, gone while it waited: never its sound under this one's id) */
         if (SL[s].in && state) {
             const int done = inst_state(s, a);
             defer_t *d = &g_defer[k];
-            if (!done && (!d->t0 || now_ms() - d->t0 < 3000u)) {   /* (its worker makes a slow change: after it) */
+            if (!done && (!d->t0 || (int32_t)(now_ms() - d->t0) < 3000)) {   /* (its worker makes a slow change: after it) */
                 if (!d->t0)
                     d->t0 = now_ms() | 1u;
                 wait |= 1 << s;
@@ -7170,7 +7173,7 @@ static void *engine_main(void *arg)
             rfm_move_set_fw_speech(&S->core, fmr_speaks());
 #endif
         /* the FM-1 on USB-A (fm1link.c): its panel and MIDI in, the active slot's screen and LEDs out */
-        fm1link_tick(now, g_active, SL[g_active].on ? &SL[g_active].fw : NULL);
+        fm1link_tick(now, g_active, SL[g_active].on ? &SL[g_active].fw : NULL, SL[g_active].in != NULL);
         midiout_poll(now);   /* (Out: on this thread, as USB-A's other sender) */
         if (fm1link_changed()) {
             static int was_linked;
@@ -7201,16 +7204,17 @@ static void *engine_main(void *arg)
         speak_watch();
         ann_tick(now);
         housekeeping(now);
-        inst_tick(now);  /* (the instruments: their values, their sounds saved) */
+        inst_tick();  /* (the instruments: their values, their sounds saved) */
         rec_tick(now);   /* (the sampler app: the recorder's status, its finished takes) */
         loop_tick(now);  /* (looper stage 1: its status, its recordings and loads) */
         mixer_tick(now);
         view_live(now);
         help_tick();     /* (the page's Help panel: the help key when it changes) */
         {   /* (the Move's FX setup opened, closed or on another page: no action says so) */
-            static int sig = -1;
+            static unsigned sig = ~0u;
             const rfm_move_fw_state_t *f = &S->core.fw;
-            int g = S->core.s.fx_page | (f->fx && S->core.seq.projects) << 4 | f->fx_focus << 5 | !!f->fx_pages << 7, k;
+            unsigned g = (unsigned)(S->core.s.fx_page | (f->fx && S->core.seq.projects) << 4 | f->fx_focus << 5 | !!f->fx_pages << 7);
+            int k;
             g = g * 31 + f->mix_par;   /* (the Mixer's choice) */
             for (k = 0; k < 2 * RFM_MOVE_FX_SLOTS; k++)   /* (and the slots' pages) */
                 g = g * 31 + f->fx_pg[k / RFM_MOVE_FX_SLOTS][k % RFM_MOVE_FX_SLOTS];

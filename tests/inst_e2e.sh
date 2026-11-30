@@ -15,11 +15,12 @@
 #   D  late results (RFM14_TEST_INST_MS: a slow start): another load, an unload, another project, a state for another
 #   E  every refusal (a crash, a hang, too busy, one removed and put back), the other slots never late
 #   F  --threads 0; the status and the page's data
+#   G  an FM-1 on USB-A: the plug screen, no key goes through, its MIDI jack plays it
 # Parts by name (A B ..): only those. HOSTBIN: another build of the host (an ASan one).
 #   tests/inst_e2e.sh [parts]
 set -u
 cd "$(dirname "$0")/.."
-PARTS=${*:-A B C D E F}
+PARTS=${*:-A B C D E F G}
 fail=0; checks=0
 ok() { checks=$((checks + 1)); echo "  ok    $*"; }
 bad() { checks=$((checks + 1)); fail=$((fail + 1)); echo "  FAIL  $*"; }
@@ -63,7 +64,7 @@ lvl_is() { wait_for "${3:-8}" "[ \"\$(lvl \"$1\")\" = $2 ]"; }   # (level 127: 1
 new_root() { N=$((N + 1)); R=$T/root$N; SIM=$T/sim$N; mkdir -p "$R" "$SIM"; echo "http://127.0.0.1:1" > "$R/catalog-url"; L=$T/host$N.log; }
 start() {
     ${HOSTBIN:-build/sim/remotefm1-host} --root "$R" --port $PORT --sim-dir "$SIM" --firmwares "$FWS" --site build/site --fw felucca \
-        --test-api --no-fm1 --takes-dir "$T/Samples" --samples-dir "$T" --fx-dir "$MODS" "$@" >>"$L" 2>&1 &
+        --test-api ${FM1:---no-fm1} --takes-dir "$T/Samples" --samples-dir "$T" --fx-dir "$MODS" "$@" >>"$L" 2>&1 &
     HOST=$!
     if wait_for 10 '[ -p "$SIM/mr-cmd" ] && grep -q "host=RemoteFM1 on Move" "$SIM/mr-state" 2>/dev/null' \
         && wait_for 15 '[ "$(field session)" = 2 ] && grep -q "drew=1" "$SIM/mr-state"'; then sleep 2.5; return 0; fi
@@ -211,6 +212,10 @@ silent 0 "the arp, slot 2 played meanwhile: slot 1 is silent"; silent 1 ".. and 
 on 60; on 64; heard 1 "the arp again, on slot 2"
 edit 20 0 -1; wait_for 5 '[ "$(field mfx0)" != arp ]'; off 60; off 64
 silent 1 "the arp taken out under a held chord: silent"
+edit 20 0 1; wait_for 5 '[ "$(field mfx0)" = chord ]'; sleep 0.3
+on 60; heard 1 "the chord MIDI FX (it adds notes to one)"; h=$(field iheld1)
+edit 20 0 -1; wait_for 5 '[ "$(field mfx0)" != chord ]'; off 60
+[ "$h" -gt 1 ] && silent 1 "taken out under its notes ($h on): silent" || bad "the chord: $h note(s) on"
 edit 16 0 0; sleep 0.3
 # a track's note, then the track routed away
 edit 19 0 65535; edit 19 1 65535; sleep 0.4
@@ -236,6 +241,15 @@ off 66; on 67; sleep 0.2; off 67
 wait_for 8 '[ "$(field id2)" = felucca ]'; sleep 1.2
 [ "$(field notes0)" = $((n0 + 1)) ] && ok "a note played meanwhile: given ($n0 -> $(field notes0))" || bad "its notes: $n0 -> '$(field notes0)'"
 silent 0 "the note-offs while it started: silent"
+press 51; cmd "cc 43 127"; sleep 0.4; hit 94; cmd "cc 43 0"; sleep 1.2   # (the sequencer goes on while one starts)
+for n in 16 18 20 22 24 26 28 30; do hit $n; done
+edit 17 2 0; press 85; sleep 2.3; b0=$(field blocks); n0=$(field notes0); load 2 felucca; sleep 0.5
+wait_for 8 '[ "$(field id2)" = felucca ]'; sleep 1.2; b1=$(field blocks); n1=$(field notes0); press 85; sleep 0.3
+w=$(awk -v b=$((b1 - b0)) 'BEGIN { printf "%d", b * 128 / 44100 * 4 }'); d=$((n1 - n0 - w)); [ $d -lt 0 ] && d=$((-d))
+grep -q "felucca took 2[0-9]* ms to start (started off" "$L" && [ $w -ge 12 ] && [ $d -le 2 ] && ok "the sequencer's notes while Felucca starts for 2 s: all given ($((n1 - n0)) of $w)" \
+    || bad "the sequencer's notes while one starts: $((n1 - n0)) of $w"
+silent 0 "Stop: silent"
+for n in 16 18 20 22 24 26 28 30; do hit $n; done; sleep 0.3
 on 60; sleep 0.3; load 2 felucca; load 2 choralroot; sleep 0.8; edit 16 1 0; sleep 0.3; off 60
 wait_for 12 '[ "$(field id2)" = choralroot ]'; silent 0 "the slot played switched while one starts: silent"; silent 1 ".. slot 2 too"
 late_ok "with a firmware's start"
@@ -364,8 +378,11 @@ wait_for 15 '[ "$(field proj_open)" = 6 ] && [ "$(field pfw_loading)" = 0 ] && [
     || bad "left while busy: '$(field ival0)', copy '$(nap "$(copy 7 1)")', $(tail -c +57 "$(copy 1 1)" | head -c 60)"
 [ "$(lvl "$(copy 1 1)")" = 1.00000 ] && ok "project 1's copy is its own still" || bad "project 1's copy: $(head -c 200 "$(copy 1 1)" | tr -c 'a-z0-9 .' '.')"
 # States while its worker has it: after it, with it
-set_ 0 1 160; sleep 0.2; press 51; cmd "cc 43 127"; sleep 0.4; hit 98; cmd "cc 43 0"; sleep 0.2; hit 94
-wait_for 6 '[ "$(nap "$(st sw-testnap 2)")" = 160 ]' && ok "a state saved while its worker has it: after it" || bad "the state: '$(nap "$(st sw-testnap 2)")'"
+press 51; cmd "cc 43 127"; sleep 0.4; hit 98; cmd "cc 43 0"; sleep 1.2
+set_ 0 1 199; sleep 0.3; hit 94; sleep 0.3; [ ! -e "$(st sw-testnap 2)" ] || bad "a state was stored while its worker had it"
+wait_for 6 '[ "$(nap "$(st sw-testnap 2)")" = 199 ]' && ok "a state saved while its worker has it: after it" || bad "the state: '$(nap "$(st sw-testnap 2)")'"
+for n in 5 6 7 8 9 10; do set_ 0 1 $((140 + n)); sleep 0.25; hit $((92 + n - (n > 7 ? 16 : 0))); wait_for 4 "[ -s \"\$(st sw-testnap $n)\" ]" || bad "state $n, asked for while it was busy"; done
+grep -q "Nap Test: Busy\|sw-testnap: Busy" "$L" && bad "$(grep Busy "$L" | head -1)" || ok "six times more: each was stored, none given up"
 press 51
 late_ok "the whole part"
 put 0 sw-testsine; set_ 0 0 100; sleep 0.3
@@ -427,6 +444,19 @@ cmd "cc 43 127"; sleep 0.4; hit 98; cmd "cc 43 0"; sleep 1; hit 94; sleep 0.2; l
 wait_for 10 '[ "$(field id0)" = felucca ]'; sleep 2.5; echo 0 > "$DLY"
 [ "$(field id0)" = felucca ] && grep -q '"id":"felucca"' "$R/move/projects/move-project-03.fw1.json" && ok "a state asked for, Felucca loaded after it: Felucca, and its copy" \
     || bad "after it: '$(field id0)' $(cat "$R/move/projects/move-project-03.fw1.json")"
+# a load by hand while a project's instrument is on its way: the project's does not come in
+put 0 sw-testsine; sleep 1; store '{"op":"project-save","k":2}' >/dev/null; store '{"op":"project-new","k":7}' >/dev/null; sleep 1
+n0=$(grep -c "slot 1: sw-testsine with" "$L"); echo 1500 > "$DLY"; store '{"op":"project-open","k":2}' >/dev/null; sleep 0.2
+load 0 choralroot; wait_for 12 '[ "$(field id0)" = choralroot ]'; echo 0 > "$DLY"; sleep 2
+[ "$(field id0)" = choralroot ] && [ "$(grep -c "slot 1: sw-testsine with" "$L")" = "$n0" ] && ok "a load by hand while a project's instrument is on its way: only that" \
+    || bad "the project's late instrument came in too: '$(field id0)', $(grep "slot 1: " "$L" | tail -2 | tr '\n' ';')"
+wait_for 25 '[ "$(field pfw_loading)" = 0 ]'
+# a state asked for while its worker had it, another instrument in its place before it was free: nobody's
+press 51; put 0 sw-testnap; sleep 1; cmd "cc 43 127"; sleep 0.4; hit 98; cmd "cc 43 0"; sleep 1.2
+echo 1200 > "$DLY"; load 0 sw-testsine; sleep 0.1; set_ 0 1 199; sleep 0.4; hit 97
+wait_for 10 '[ "$(field id0)" = sw-testsine ]'; sleep 3.2; echo 0 > "$DLY"
+[ ! -e "$(st sw-testsine 5)" ] && [ ! -e "$(st sw-testnap 5)" ] && ok "a state asked of one that was busy and then replaced: not the other one's sound" \
+    || bad "a state was stored: $(ls "$R/states/sw-testsine" "$R/states/sw-testnap" | tr '\n' ' ')"
 for f in "$R"/states/felucca/*.bin; do head -c 8 "$f" | grep -q RFM1INST && bad "$f holds an instrument's sound"; done
 for f in "$R"/states/sw-*/*.bin; do
     d=$(basename "$(dirname "$f")"); i=$(dd if="$f" bs=1 skip=16 count=32 2>/dev/null | tr -d '\000')
@@ -508,7 +538,25 @@ curl -s "$U/api/store" | grep -q '{"id":"sw-testsine","name":"Sine Test","versio
 stop
 fi
 
-grep -hE "GUARD|AddressSanitizer|runtime error" "$T"/host*.log && bad "see the line above"
+# ======================================================================================================== G
+if part G "an FM-1 on USB-A (a fake one)"; then
+new_root; FM1="--fake-fm1 --no-fm1-wifi --fm1-usba-screen"; start
+ff() { curl -s "$U/api/test/fm1" | tr ',{}' '\n\n\n' | sed -n "s/^\"$1\":\"*\([^\"]*\)\"*$/\1/p" | head -1; }
+unit() { post /api/test/fm1 "{\"op\":\"$1\",\"a\":$2,\"b\":$3}" >/dev/null; }
+wait_for 12 '[ "$(ff session)" = 1 ]' && wait_for 15 '[ "$(ff screen_exact)" = 1 ] && [ "$(ff plug)" = 0 ]' && ok "linked: it shows Felucca's screen" || bad "the FM-1: $(curl -s "$U/api/test/fm1" | cut -c1-200)"
+unit key 10 110; heard 0 "its key plays Felucca"; unit key 10 0; sleep 2
+put 0 sw-testsine
+wait_for 10 '[ "$(ff plug)" = 1 ]' && ok "an instrument there: the plug screen" || bad "an instrument: plug '$(ff plug)'"
+n0=$(field notes0); unit key 10 110; unit enc 0 1; silent 0 "its keys and encoders: nothing goes through"; unit key 10 0
+[ "$(field notes0)" = "$n0" ] && [ "$(field iheld0)" = 0 ] || bad "a key went through: notes $n0 -> $(field notes0)"
+unit trs 60 100; heard 0 "its MIDI jack plays it"; unit trs 60 0; silent 0 "let go: silent"
+put 0 felucca; wait_for 15 '[ "$(ff plug)" = 0 ] && [ "$(ff screen_exact)" = 1 ]' && ok "Felucca again: its screen" || bad "Felucca again: plug '$(ff plug)' exact '$(ff screen_exact)'"
+edit 17 0 0; sleep 3; [ "$(ff plug)" = 0 ] && ok "nothing there: dark, no plug" || bad "an empty slot: plug '$(ff plug)'"
+stop; FM1=
+fi
+
+# (a sanitizer build says one line of testcrash, which crashes on purpose in its probe's process)
+grep -hE "GUARD|SUMMARY: |runtime error" "$T"/host*.log | grep -v "SEGV .*testcrash.c:[0-9]* in create" && bad "see the line above"
 echo "inst_e2e: $checks checks, $fail failed"
 if [ $fail != 0 ]; then for f in "$T"/host*.log; do cp "$f" build/test-out/inst_e2e_"$(basename "$f")"; done; fi
 [ $fail = 0 ]

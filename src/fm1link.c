@@ -1060,15 +1060,18 @@ void fm1link_plug_screen(uint16_t *lcd)
 }
 static int on_usba_frames(void) { return !g_usba_screen && !(w_link >= 0 && rfm_session_frame_link(S) == w_link); }
 
-void fm1link_tick(uint32_t now, int slot, fw_t *fw)
+void fm1link_tick(uint32_t now, int slot, fw_t *fw, int plug)
 {
+    static int was_plug;
     if (!g_on)
         return;
     g_now = now;
     mr_usba_poll();   /* (on_usba: into the session) */
     wifi_tick(now);   /* (the FM-1 over Wi-Fi: its bytes into the session) */
     wsetup_tick(now); /* (its Wi-Fi set up from the page, over USB-A) */
-    if (slot != g_slot || fw != g_fw) {   /* a slot switch (or its firmware changed): what it shows from now */
+    if (slot != g_slot || fw != g_fw || plug != was_plug) {   /* a slot switch (or its firmware changed): what it shows
+                                                               * from now */
+        was_plug = plug;
         if (g_slot >= 0 && slot != g_slot)
             release_all(g_slot);
         g_slot = slot, g_fw = fw;
@@ -1103,10 +1106,13 @@ void fm1link_tick(uint32_t now, int slot, fw_t *fw)
             fm1link_leds(lv, lv[FW_NLEVELS], &l);
             rfm_session_set_leds(S, &l);
         }
-    } else if (!g_dark) {   /* nothing plays: a dark panel */
+    } else if (!g_dark) {   /* nothing plays: a dark panel; an instrument, which has none: the plug */
         rfm_leds_t l;
         g_dark = 1, g_plug = 0;
-        memset(g_lcd, 0, sizeof g_lcd);
+        if (plug)
+            fm1link_plug_screen(g_lcd);
+        else
+            memset(g_lcd, 0, sizeof g_lcd);
         rfm_session_set_frame(S, g_lcd);
         memset(&l, 0, sizeof l);
         rfm_session_set_leds(S, &l);

@@ -370,7 +370,7 @@ starts on `rfm1-boot`). `slot_has / slot_id / slot_name / slot_ver / slot_is` sa
 | Use | An instrument's slot |
 |---|---|
 | KEY, PRESS, BTN, TURN, the takeover's and ep1's actions, EV_RELEASED, `engine_fm1_in` (the page's panel, the FM-1's keys), `frames_policy`, `publish` (screen, LEDs, labels, readouts), `tk_poll`, `ep_poll`, ain1, MIDI out (the page, the routes **from** it, Out, its clock, `tempo_req`), `fmr_*` (a firmware's own words), `page_midi` (editors), `fw_log_flush`, the halt and power-on, `slot_snap` (working memory), the raw captures, `cat_take`'s index, `keep_list`, `g_sweep`, the test API's peek, core 1, `boot_apart` | behind `on`: an empty slot's answer (nothing) |
-| `fm1link_tick` | gets NULL: the plug screen; no key goes through. The FM-1's MIDI jack plays it, as pads do |
+| `fm1link_tick` | gets NULL and that it is an instrument: the plug screen (an empty slot: dark, as before); no key goes through. The FM-1's MIDI jack plays it, as pads do |
 | `active_changed` | no keymap, names, labels or readouts; a dark panel; the page's copy of the screen, the LEDs and its small screen cleared |
 | `slot_midi`, `chain_midi`, `route_out` (**to** it), `route_midi` (clock, start, stop), `notes_off_all`, ROUTE, MIDI FX | `inst_midi`, before `slot_midi`'s look at `on`; see "Who gets a note's end" |
 | MASTER | the host's: its block times the volume knob's taper, ramped over the block (`inst_master`), before everything, as a firmware's own |
@@ -390,7 +390,8 @@ is left). One that differs, or another id there, is closed without being saved (
 its project still open. The ring is filled ahead **before** these checks: filling runs blocks, which run actions.
 
 **What needs its sound while its worker has it** waits, in order, with what comes after it for that slot (3 s at most,
-then "Busy"); other slots and the slot switch do not wait. A project left meanwhile: its copy is written as soon as it
+then "Busy"); other slots and the slot switch do not wait. One asked of an instrument that is gone by then (its id is
+in the action) is dropped: never another one's sound. A project left meanwhile: its copy is written as soon as it
 can be (`in_owe`), and before any copy of that slot is read again (it is closed first).
 
 **Its image** (`inst_put_image`) is taken once right after it comes in, so a project's copy of another one never stays
