@@ -5,7 +5,8 @@
 //     (GET /api/fx), the Move's firmwares (the page's catalog), and the edits (movehost.js edit: engine.h ENG_OP_*).
 //     The core's state is the truth: what the page shows is what comes back; a control being dragged shows its own
 //     value until a moment after it is let go, then the Move's again.
-//   - the slots' live mini screens (48 x 48 RGB565, /ws type 4) drawn into any number of small canvases;
+//   - the slots' live mini screens (48 x 48 RGB565, /ws type 4) drawn into any number of small canvases; a slot with
+//     a Schwung instrument (the mix's "inst") has no screen: a wave in the slot's colour in its place;
 //   - h() (the DOM), the popover menu, the value formats, and the controls: dials, faders, bar sliders, segments,
 //     meters, all on pointer events (mouse and touch) and the arrow keys.
 // Nothing here runs unless js/host.js ON_MOVE.
@@ -15,7 +16,7 @@ export const NSLOT = 3;
 export const OP = { ACTIVE: 16, UNLOAD: 17, MIX: 18, ROUTE: 19, FXLOAD: 20, FXPARAM: 21, PAGE: 22, FXPAR: 23, FXPG: 24,
   SMP_SET: 26, SMP_PRESS: 27 };   // (the Sampler window's: a setting a | value b, the record key)
 // the Move's FX setup (rfm1cs 0.5.0: one layer): its columns (settings.fx_page 0..2) and the Mixer (3)
-export const COLS = ["MIDI FX", "Firmwares", "Audio FX"];
+export const COLS = ["MIDI FX", "Slots", "Audio FX"];
 export const MIXP = ["Level", "Pan", "Send 1", "Send 2", "Send 3"];                                     // RFM_MOVE_MIXP_*
 export const UNSET = 255;                                                                               // RFM_MOVE_FX_UNSET
 export const GREY = "#9696a0";
@@ -46,6 +47,7 @@ export const IC = {
   back: '<path d="M10 3L5 8l5 5"/>', mix: '<path d="M3 2v12M8 2v12M13 2v12"/><rect x="1.5" y="9" width="3" height="2.5" rx="1" fill="currentColor"/><rect x="6.5" y="4" width="3" height="2.5" rx="1" fill="currentColor"/><rect x="11.5" y="7" width="3" height="2.5" rx="1" fill="currentColor"/>',
   arrow: '<path d="M2 8h11M9 4l4 4-4 4"/>', down: '<path d="M8 2v11M4 9l4 4 4-4"/>', trash: '<path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5"/>',
   eject: '<path d="M3 10h10L8 4z"/><path d="M3 13h10"/>',
+  wave: '<path d="M1.5 8c1.1-4.2 2.2-5.6 3.3-5.6C7.4 2.4 8.6 13.6 11.2 13.6c1.1 0 2.2-1.4 3.3-5.6"/>',   // (an instrument)
 };
 
 // ---- formats
@@ -123,7 +125,8 @@ export class MoveStore {
   }
   edit(op, a, b) { this.player.edit(op, a, b); }
 
-  // the slots: { on, id, name, version, color, level, pan, sends, filt, ... } (the mix's; empty ones { on: 0 })
+  // the slots: { on, id, name, version, color, level, pan, sends, filt, ... } (the mix's; empty ones { on: 0 }); inst 1:
+  // a Schwung instrument, not a firmware (its name and version are its module's: text only, never markup)
   get slots() { return (this.mix && this.mix.slots) || [{ on: 0 }, { on: 0 }, { on: 0 }]; }
   get active() { return this.mix ? this.mix.active | 0 : 0; }
   slot(i) { return this.slots[i] || { on: 0 }; }
@@ -160,7 +163,24 @@ export class MoveStore {
 export class Minis {
   constructor(player) {
     this.img = [null, null, null]; this.cv = [new Set(), new Set(), new Set()];
+    this.boxes = [new Set(), new Set(), new Set()]; this.inst = [false, false, false]; this.late = [null, null, null];
     player.listen({ mini: (s, px) => this.put(s, px) });
+  }
+  // a slot's small screen, or the wave when it holds an instrument (is())
+  box(slot, cls = "") {
+    const b = h("span", { class: `mv-mini-w ${cls}` }, this.canvas(slot), h("span", { class: "mv-wave" }, svg(IC.wave, 16)));
+    b.classList.toggle("inst", this.inst[slot]);
+    this.boxes[slot].add(b);
+    return b;
+  }
+  // what slot s holds now: an instrument or not. The screen of the firmware before it is forgotten, and one that still
+  // comes is not drawn; but the next firmware's first may come just before the mix that says it is there: drawn then
+  is(s, inst) {
+    if (inst === this.inst[s]) return;
+    this.inst[s] = inst;
+    if (inst) { this.clear(s); this.late[s] = null; }
+    else if (this.late[s] && performance.now() - this.late[s].at < 1000) this.put(s, this.late[s].px);
+    for (const b of this.boxes[s]) { if (!b.isConnected) { this.boxes[s].delete(b); continue; } b.classList.toggle("inst", inst); }
   }
   canvas(slot, cls = "") {
     const c = h("canvas", { class: `mv-mini ${cls}`, width: 48, height: 48, "aria-hidden": "true" });
@@ -169,6 +189,7 @@ export class Minis {
     return c;
   }
   put(s, px) {
+    if (this.inst[s]) { this.late[s] = { px, at: performance.now() }; return; }
     const img = this.img[s] || (this.img[s] = new ImageData(48, 48)), d = img.data;
     for (let i = 0; i < px.length; i++) {
       const v = px[i], r = v >> 11 & 31, g = v >> 5 & 63, b = v & 31;

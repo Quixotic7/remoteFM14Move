@@ -16,7 +16,9 @@
 //                                            BTN, ENC, MASTER; the first MASTER is not sent: the Move's volume knob's
 //                                            level stands until the page's MASTER moves, as the rfm1 engine does)
 //   events: frame(pixels, seq), leds(levels, playGreen), info(info), labels({ seq, list }) as the worklet's;
-//           moved(id) the Move's active slot runs another firmware (its own projects view, another track; null: none);
+//           moved(id, inst) the Move's active slot runs another firmware (its own projects view, another track; null:
+//           none); inst: it is a Schwung instrument, { slot, id, name, version } (no FM-1 there: no info or labels
+//           event, and panel() and midi() send nothing while it plays), else null;
 //           moveLink(up) the WebSocket went away / came back; error(text) a pick the Move could not start
 //   Mix & FX (js/moveslots.js, js/movemix.js): p.listen({ mix(m), meters(u8[7]), mini(slot, px565[48*48]) }) adds a
 //           listener (it gets the last ones at once); p.mix / p.meters / p.minis the last ones; p.edit(op, a, b) one
@@ -146,7 +148,8 @@ export class MoveHostPlayer {
     this.ev = events;
     this.ws = null; this.up = null;              // the WebSocket; whether it is open (null: not yet)
     this.info = null;                            // the host's last info JSON
-    this.cur = undefined;                        // the firmware id the Move's active slot runs (null: none)
+    this.cur = undefined;                        // the id of what the Move's active slot runs (null: nothing)
+    this.inst = null; this.instKey = "";         // .. an instrument: { slot, id, name, version }, else null
     this.want = null; this.wantTimer = 0;        // a pick on its way to the Move
     this.failSeq = null;
     this.lseq = -1;
@@ -174,6 +177,7 @@ export class MoveHostPlayer {
     if (this.smp && l.smp) l.smp(this.smp);
     if (this.kit && l.kit) l.kit(this.kit);
     if (this.help != null && l.help) l.help(this.help);
+    if (this.info && l.moved) l.moved(this.cur, this.inst);
     this.minis.forEach((px, s) => { if (px && l.mini) l.mini(s, px); });
     return () => { this.subs = this.subs.filter((x) => x !== l); };
   }
@@ -253,6 +257,8 @@ export class MoveHostPlayer {
     const first = !this.info;
     this.info = j;
     const slot = Array.isArray(j.slots) ? j.slots[j.active] : null, id = slot ? slot.id : null;
+    const inst = slot && slot.inst ? { slot: j.active | 0, id, name: slot.name || id, version: slot.version || "" } : null;
+    const instKey = inst ? JSON.stringify(inst) : "";   // (two slots may hold the same one)
     // a pick the Move could not start: said, and the page back on what the Move runs
     if (this.failSeq !== null && j.fail_seq !== this.failSeq && this.want && j.failed === this.want) {
       const e = this.entryOf(this.want);
@@ -261,14 +267,14 @@ export class MoveHostPlayer {
       if (id === this.cur) this.revert();
     }
     this.failSeq = j.fail_seq;
-    if (id !== this.cur) {
-      this.cur = id;
+    if (id !== this.cur || instKey !== this.instKey) {
+      this.cur = id; this.inst = inst; this.instKey = instKey;
       if (this.want === id) { this.want = null; clearTimeout(this.wantTimer); }
       this.lseq = -1;
-      this.emit("moved", id);
-      if (id) this.infoP = this.emitInfo(j);
+      this.emit("moved", id, inst);
+      if (id && !inst) this.infoP = this.emitInfo(j);
     }
-    if (id && (j.lseq | 0) !== this.lseq) this.emitLabels(j);
+    if (id && !inst && (j.lseq | 0) !== this.lseq) this.emitLabels(j);
     if (first) this.readyNow();
   }
   emitLabels(j) {
@@ -279,8 +285,8 @@ export class MoveHostPlayer {
   }
   // the page back on what the Move runs (a pick that did not start)
   revert() {
-    this.emit("moved", this.cur);
-    if (!this.cur) return;
+    this.emit("moved", this.cur, this.inst);
+    if (!this.cur || this.inst) return;
     this.infoP = this.emitInfo(this.info);
     this.emitLabels(this.info);
   }
@@ -350,6 +356,10 @@ export class MoveHostPlayer {
   // the panel (API.md section 2): what changed since the last one, as the host's 4-byte ops
   panel(p) {
     const ws = this.ws;
+    if (this.inst) {   // (no FM-1 there: nothing goes out, nothing counts as held when a firmware is back)
+      this.last = { keys: 0, buttons: 0, lean: new Uint8Array(NKEY), master: typeof p.master === "number" ? p.master : this.last.master };
+      return;
+    }
     if (!ws || ws.readyState !== 1) return;
     const L = this.last, ops = [];
     const op = (o, a, b) => ops.push(o, a & 255, b & 255, (b >> 8) & 255);
@@ -382,7 +392,7 @@ export class MoveHostPlayer {
   // MIDI bytes (whole messages, SysEx of any size) to the firmware in the Move's active slot: /ws frames of 32 + bytes
   midi(bytes) {
     const ws = this.ws;
-    if (!ws || ws.readyState !== 1 || !bytes || !bytes.length) return;
+    if (this.inst || !ws || ws.readyState !== 1 || !bytes || !bytes.length) return;
     const b = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
     for (let i = 0; i < b.length; i += MIDI_CHUNK) {
       const part = b.subarray(i, i + MIDI_CHUNK), f = new Uint8Array(part.length + 1);

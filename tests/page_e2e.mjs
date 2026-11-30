@@ -46,6 +46,12 @@
 //   - the Help panel (js/movehelp.js): hidden by default; the header's ? turns it on (remembered); it follows the Move
 //     (the Kit view, its Warp page lit, Shift's shortcuts, the Looper's grid), the pin and the tabs hold a page; the
 //     phone's bottom sheet; screenshots build/test-out/help-panel.png, help-panel-phone.png (--only=help: this alone);
+//   - a Schwung instrument (instChecks; our own test modules, loaded with --test-api's /api/load, as the page has no
+//     picker of them): its name, version and note in the faceplate's place, no panel, no small screen, nothing sent to
+//     it from the panel, the keys or an editor; the sheet, the Mixer, routing, States (saved, loaded, reset, downloaded,
+//     uploaded, deleted) and projects; two slots with one, a reload, a firmware in its place and back, an unload:
+//     nothing stale; a module whose name, version and description are markup (tests/instmods/testmark): plain text
+//     everywhere; every theme, the phone; build/test-out/page-inst*.png (--only=inst: this alone);
 //   - screenshots: docs/move-page.png (or --shot=FILE), move-page-slots.png, move-page-fxpages.png, move-page-mixfx.png,
 //     move-page-phone.png (the slot menu open), move-page-phone-mixfx.png and move-page-phone-fxpages.png,
 //     move-page-editor.png (the Editor), move-page-files.png (the file browser).
@@ -64,7 +70,7 @@ const SHOT = arg("shot", join(ROOT, "docs/move-page.png"));
 const DOCS = join(ROOT, "docs");
 const LIVE_IMAGES = process.argv.includes("--live-images"), ALSO = arg("shots-also", null);
 const ONLY = arg("only", "");   // --only=sampler: the page's load checks, then the Sampler window alone (desktop, phone);
-                               // --only=help: the Help panel alone
+                               // --only=help: the Help panel alone; --only=inst: an instrument alone
 const BIG = join(ROOT, "dist/move-catalog/index.json");
 const CHROMIUM = process.env.CHROMIUM || "/Applications/Chromium.app/Contents/MacOS/Chromium";
 const IMAGE = process.env.IMAGE || "rfm14move-build";
@@ -98,8 +104,11 @@ const cid = execFileSync("docker", ["run", "-d", "--rm", "-p", `127.0.0.1:${PORT
   (TC ? `busybox httpd -p 127.0.0.1:18090 -h ${TC} && ` : "") +
   // (the sampler's takes in a sample library outside the folder, one take in it: audio/rec their link)
   "mkdir -p /tmp/s /tmp/lib/RemoteFM1/2026-11-24 && build/tools/ainchk make '/tmp/lib/RemoteFM1/2026-11-24/1124-153000 Felucca 120bpm 1b.wav' >/dev/null && " +
-  "exec build/sim/remotefm1-host --root /tmp/r --sim-dir /tmp/s --firmwares build/fw --site build/site --fw felucca --takes-dir /tmp/lib/RemoteFM1 --samples-dir /tmp/lib --catalog-url " +
-  (TC ? "http://127.0.0.1:18090" : "http://127.0.0.1:1") + " --fx-dir build/fxmods" +
+  // (the modules, and one whose name is markup, tests/instmods/testmark: testnap's code)
+  "cp -r build/fxmods /tmp/mods && mkdir -p /tmp/mods/sound_generators/testmark && cp tests/instmods/testmark/module.json /tmp/mods/sound_generators/testmark/ && " +
+  "cc -O2 -shared -fPIC -w -Ithird_party/schwung-api -o /tmp/mods/sound_generators/testmark/dsp.so tests/instmods/testnap/testnap.c -lm && " +
+  "exec build/sim/remotefm1-host --test-api --root /tmp/r --sim-dir /tmp/s --firmwares build/fw --site build/site --fw felucca --takes-dir /tmp/lib/RemoteFM1 --samples-dir /tmp/lib --catalog-url " +
+  (TC ? "http://127.0.0.1:18090" : "http://127.0.0.1:1") + " --fx-dir /tmp/mods" +
   (TC ? ` --catalog-index ${TC}/index.json` : "")],
   { encoding: "utf8" }).trim();
 const tmp = mkdtempSync(join(tmpdir(), "rfm14-page-")), profile = join(tmp, "profile");
@@ -783,6 +792,393 @@ async function samplerPhone() {
   ok(await until(`!document.querySelector("#mv-smp.open")`, 3000, "close"), "its close button goes back to the faceplate");
 }
 
+// ---- a Schwung instrument in a slot (js/moveinst.js and the rest of the page; docs/design/INSTRUMENTS-SPEC.md): our
+// own test modules, loaded as the Move would (--test-api: /api/load takes their ids; the page has no picker of them)
+const MARK = { id: "sw-testmark", name: "<b>Mark</b><img src=x onerror=__mark=1>", version: `<i>9</i>&amp;"` };
+async function instChecks() {
+  mkdirSync(OUT, { recursive: true });
+  const slotId = async (s) => { const j = await api("info").catch(() => null), x = j && j.slots && j.slots[s]; return x ? x.id : null; };   // (now: the status is up to a second old)
+  const active = async () => { const j = await api("info").catch(() => null); return j ? j.active : -1; };
+  const post = (p, body) => fetch(API + p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const load = async (slot, what) => { await post("load", { slot, id: what }); return untilApi(async () => (await slotId(slot)) === what, 25000); };
+  const play = async (slot) => { await edit(16, slot, 0); return untilApi(async () => (await active()) === slot, 5000); };
+  const midi = (b0, b1, b2) => post("test/midi", { track: 0, b0, b1, b2 });
+  const poke = (off, val) => post("test/poke", { slot: 0, off, val });
+  const val = async (k) => +String((await status()).ival0 || "").split(" ")[k];
+  const storeNow = () => api("store").catch(() => null);
+  const down = (code, k, vk) => cdp("Input.dispatchKeyEvent", { type: "keyDown", code, key: k, windowsVirtualKeyCode: vk });
+  const up = (code, k, vk) => cdp("Input.dispatchKeyEvent", { type: "keyUp", code, key: k, windowsVirtualKeyCode: vk });
+  const text = (sel) => js(`(document.querySelector(${JSON.stringify(sel)}) || {}).textContent`);
+  // what the page sends for the panel (KEY LEAN BTN ENC MASTER: 1..5) and for an editor (32), from here on
+  const wires = () => js(`(() => { if (window.__sent) return true; window.__sent = []; const f = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (d) { const b = d instanceof Uint8Array ? d : new Uint8Array(0); if (b.length && (b[0] <= 5 || b[0] === 32)) __sent.push([...b.subarray(0, 8)].join(" ")); return f.apply(this, arguments); };
+    return true; })()`);
+  const sent = () => js(`__sent.splice(0)`);
+  // what the page shows: the note in the faceplate's place (null: none), what is drawn, the header, slot s's chip
+  const look = (s = 0) => js(`(() => { const vis = (e) => !!e && e.getClientRects().length > 0, n = document.getElementById("mv-inst"), chip = document.querySelector('.mv-chip[data-slot="${s}"]'),
+      mini = chip.querySelector(".mv-mini-w"), cv = mini.querySelector("canvas"), px = cv.getContext("2d").getImageData(0, 0, 48, 48).data;
+    return { note: vis(n) ? n.innerText.split("\\n").map((t) => t.trim()).filter(Boolean).join("|") : null, left: n.querySelector(".mv-inst-n").textContent,
+      panel: vis(document.getElementById("device")), scr: vis(document.getElementById("screen")), title: document.title,
+      name: document.getElementById("fw-name").textContent, ver: document.getElementById("fw-ver").textContent,
+      src: vis(document.getElementById("fw-src")), ed: vis(document.getElementById("ed-btn")),
+      chip: chip.querySelector(".mv-nm").textContent + " " + chip.querySelector(".mv-vr").textContent, empty: chip.classList.contains("empty"),
+      mini: vis(cv), wave: vis(mini.querySelector(".mv-wave")), px: px.some((v) => v), sw: document.documentElement.scrollWidth - innerWidth }; })()`);
+  const shows = (name) => until(`FM1MoveUi.inst.now && FM1MoveUi.inst.now.name === ${JSON.stringify(name)} && [...document.querySelectorAll(".mv-chip.on .mv-nm, #mv-slotbtn .mv-sb-n")].some((e) => e.textContent === ${JSON.stringify(name)})`, 8000, name);
+  const felucca = () => until(`FM1Site.current().info && FM1Site.current().info.id === "felucca" && document.getElementById("device").getClientRects().length`, 15000, "Felucca");
+  // (the States panel draws itself again as the Move changes: a button drawn again under the press gets no click. Only
+  // then is it pressed again, so nothing is done twice)
+  const tap = async (sel) => {
+    const q = JSON.stringify(sel);
+    for (let n = 0; n < 4; n++) {
+      if (!(await until(`document.querySelector(${q}) && !document.querySelector(${q}).disabled`, 5000, sel))) return false;
+      await sleep(350);
+      await js(`(() => { window.__hit = false; document.addEventListener("click", (e) => { if (e.target.closest(${q})) window.__hit = true; }, { capture: true, once: true }); return true; })()`);
+      await click(sel);
+      if (await until(`window.__hit`, 500, `a click on ${sel}`)) return true;
+    }
+    return false;
+  };
+  const pick = async (file) => {
+    const o = await cdp("Runtime.evaluate", { expression: `document.querySelector("#mv-sv input[type=file]")` });
+    await cdp("DOM.setFileInputFiles", { files: [file], objectId: o.result.result.objectId });
+  };
+  const said = () => text("#mv-sv .mv-fs-foot [role=status]");
+  const noMarkup = () => js(`typeof window.__mark === "undefined" && !document.querySelector('img[src="x"]')`);
+
+  // (the desktop, Felucca in slot 1 and playing, slots 2 and 3 empty, project 20 new and open)
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await cdp("Page.setInterceptFileChooserDialog", { enabled: true });
+  await cdp("Page.reload", { ignoreCache: false });
+  await until(`window.FM1MoveUi && FM1MoveUi.store.mix && document.getElementById("mv-chips").offsetParent`, 20000, "the desktop page");
+  await post("store", { op: "project-new", k: 19 });
+  await untilApi(async () => { const j = await storeNow(); return j.open === 19 && !j.loading; }, 8000);
+  await sleep(1000);   // (a new project: its slots empty)
+  for (const s of [1, 2]) if (await slotId(s)) { await edit(17, s, 0); await untilApi(async () => !(await slotId(s)), 8000); }
+  if ((await slotId(0)) !== "felucca") await load(0, "felucca");
+  await play(0);
+  ok(await felucca(), "an instrument: first Felucca plays in slot 1, its panel drawn");
+  await until(`document.querySelector('.mv-chip[data-slot="0"] canvas').getContext("2d").getImageData(0, 0, 48, 48).data.some((v) => v)`, 5000, "its small screen");
+  await wires();
+  // (a key and a latch held as it goes: nothing of them stays)
+  await js(`(document.activeElement && document.activeElement.blur(), true)`);
+  await down("KeyS", "s", 83);
+  await js(`(FM1MoveUi.o.controls.holdKey(20, 8, true), true)`);
+  await sleep(200);
+  const fs0 = await sent();
+  ok(fs0.some((x) => x.startsWith("1 ")), `the control: with Felucca a key of the page is sent (${fs0.join(", ")})`);
+
+  // ---- loaded over Felucca
+  ok(await load(0, "sw-testsine"), "Sine Test (our test instrument) loaded into slot 1 in its place");
+  await shows("Sine Test");
+  await sleep(600);
+  let v = await look();
+  ok(/^Sine Test\|schwung instrument 1\.2\.3\|Play it on the Move$/i.test(v.note || ""), `in the faceplate's place: "${v.note}"`);
+  ok(!v.panel && !v.scr, "no FM-1 panel, no screen");
+  await js(`(document.getElementById("screen-wrap").hidden = false, true)`);
+  v = await look();
+  ok(!v.scr, "none in the screen view either");
+  await js(`(document.getElementById("screen-wrap").hidden = true, true)`);
+  ok(v.name === "Sine Test" && v.ver === "1.2.3" && v.title === "Sine Test · RemoteFM1 on Move" && v.chip === "Sine Test 1.2.3", `its name and version in the header and its chip ("${v.title}", "${v.chip}")`);
+  ok(!v.mini && v.wave && !v.px, `its chip: a wave, no small screen, Felucca's picture forgotten (screen ${v.mini}, wave ${v.wave}, pixels ${v.px})`);
+  ok(!v.src && !v.ed, "no Source, no Editor: those were Felucca's");
+  ok(v.sw <= 0, "no sideways scroll");
+  const held0 = await js(`FM1MoveUi.o.controls.keySrc.some((x) => x)`);
+  await up("KeyS", "s", 83);
+  ok(!held0, "the key and the latch held over the change are let go");
+  await sent();
+
+  // ---- nothing of an FM-1 goes to it
+  const m0 = (await status()).master;
+  for (const [c, k, vk] of [["KeyD", "d", 68], ["KeyV", "v", 86], ["PageDown", "PageDown", 34], ["ArrowUp", "ArrowUp", 38]]) {
+    await down(c, k, vk);
+    if (c === "KeyD" || c === "KeyV") ok(!(await js(`FM1MoveUi.o.controls.keySrc.some((x) => x) || FM1MoveUi.o.controls.btnSrc.some((x) => x)`)), `${c} down: the panel holds nothing`);
+    await up(c, k, vk);
+  }
+  await js(`(() => { const c = FM1MoveUi.o.controls, p = FM1MoveUi.o.player; c.holdKey(3, 1, true); c.holdBtn(2, 1, true); c.turn(1, 2); c.setMaster(100); p.midi(Uint8Array.of(0xF0, 0x7D, 0xF7));
+    c.holdKey(3, 1, false); c.holdBtn(2, 1, false); c.setMaster(768); return true; })()`);
+  await sleep(300);
+  const s1 = await sent();
+  ok(!s1.length && (await status()).master === m0, `the keys, and the panel itself asked (a key, a button, a knob, MASTER, an editor's SysEx): nothing sent (${s1.join(", ") || "none"}), the Move's volume as it was`);
+
+  // ---- heard, its meter; the settings; every theme
+  await midi(144, 69, 100);
+  const bar = await until(`parseFloat(document.querySelector(".mv-inst-meter i").style.width) > 5 && FM1MoveUi.store.meters[0] > 10`, 4000, "its meter");
+  ok(bar, `a note played on it: its meter moves (${await js(`document.querySelector(".mv-inst-meter i").style.width`)})`);
+  await shot(join(OUT, "page-inst.png"));
+  await js(`(FM1MoveUi.o.sheet.open(), true)`);
+  await until(`document.querySelector(".sheet.open .fw-card b")`, 3000, "the sheet");
+  const sh = await js(`({ heads: [...document.querySelectorAll(".sheet h3.heading")].map((e) => e.firstChild.textContent).join(","), top: document.querySelector(".sheet .fw-top").textContent,
+    meta: document.querySelector(".sheet .fw-meta").textContent, all: document.querySelector(".sheet").innerText })`);
+  ok(sh.top === "Sine Test1.2.3" && sh.meta === "Schwung instrument · on the Move" && /^Instrument,/.test(sh.heads) && !/Playing|View/.test(sh.heads) && /Runs on/.test(sh.all) && !/No firmware/.test(sh.all),
+    `the settings: its name, version and kind, nothing of the panel's (${sh.top}; ${sh.heads})`);
+  await sleep(400);
+  await shot(join(OUT, "page-inst-settings.png"));
+  await js(`(FM1MoveUi.o.sheet.close(), true)`);
+  await until(`!document.querySelector(".sheet.open")`, 3000, "closed");
+  const th = await js(`(() => { const a = FM1MoveUi.o.sheet.app, was = a.state.theme.name, out = {};
+    const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number), lum = (c) => { const [r, g, b] = c.map((x) => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+    for (const t of ["Tangerine", "Midnight", "Mint", "Lilac", "Cream"]) { a.set("theme", t); const bg = rgb(getComputedStyle(document.getElementById("stage")).backgroundColor);
+      out[t] = +Math.min(...[".mv-inst-n", ".mv-inst-k", ".mv-inst-t"].map((q) => { const s = getComputedStyle(document.querySelector(q)), o = +s.opacity, f = rgb(s.color).map((x, i) => x * o + bg[i] * (1 - o)), x = lum(f), y = lum(bg); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); })).toFixed(1); }
+    a.set("theme", "Midnight"); return { out, was }; })()`);
+  ok(Object.keys(th.out).length === 5 && Object.values(th.out).every((x) => x >= 4.5), `its words in the light and dark themes: contrast ${JSON.stringify(th.out)}`);
+  await sleep(500);
+  await shot(join(OUT, "page-inst-midnight.png"));
+  await js(`(FM1MoveUi.o.sheet.app.set("theme", ${JSON.stringify(th.was)}), true)`);
+
+  // ---- Mix & FX: its strip and its routing
+  await edit(22, 3, 0);
+  await key("KeyM", { alt: true, keyName: "µ", vk: 77 });
+  await until(`document.querySelector("#mv-view.open") && document.querySelector('.mv-strip[data-slot="0"] .mv-fader-t')`, 5000, "the Mixer");
+  await sleep(600);
+  const strip = await js(`(() => { const e = document.querySelector('.mv-strip[data-slot="0"]'); return { t: e.querySelector(".mv-name").textContent, h: e.querySelector(".mv-h").textContent, scr: !!e.querySelector("canvas").getClientRects().length, wave: !!e.querySelector(".mv-wave").getClientRects().length, m: +e.querySelector("[data-meter]").dataset.v }; })()`);
+  ok(strip.t === "Sine Test" && strip.h === "Slot 1 · playing" && !strip.scr && strip.wave && strip.m > 10, `the Mixer: its strip, its wave, its meter (${JSON.stringify(strip)})`);
+  { const b = await box('.mv-strip[data-slot="0"] .mv-fader-t'); await drag(b.x + b.w / 2, b.y + b.h * 0.2, b.x + b.w / 2, b.y + b.h * 0.8); }
+  ok(await untilApi(async () => { const l = (await mixNow()).slots[0].level; return l > 5 && l < 50; }, 4000), `its fader down: its level in the core (${(await mixNow()).slots[0].level})`);
+  await sleep(900);
+  const p0 = await js(`FM1MoveUi.store.meters[0]`);
+  await edit(18, 0, 100);
+  ok(await until(`document.querySelector('[data-ctl="level-0"]').dataset.v === "100" && FM1MoveUi.store.meters[0] > ${p0}`, 4000, "level 100"), `its level up on the Move: the fader and the meter follow (meter ${p0} -> ${await js(`FM1MoveUi.store.meters[0]`)})`);
+  await shot(join(OUT, "page-inst-mixer.png"));
+  await midi(128, 69, 0);
+  await edit(22, 1 | 1 << 2, 0);
+  await until(`document.querySelector('.mv-fwedit[data-slot="0"] .mv-st[data-track="9"]')`, 5000, "its routing");
+  const f0 = (await mixNow()).slots[0].filt;
+  await sleep(300);
+  await click('.mv-fwedit[data-slot="0"] .mv-st[data-track="9"]');
+  ok(await untilApi(async () => (await mixNow()).slots[0].filt === (f0 ^ 0x100), 4000), `its routing: track 9 toggled in the core (${f0.toString(16)} -> ${(await mixNow()).slots[0].filt.toString(16)})`);
+  const fxText = await text(".mv-fxsetup");
+  ok(/^Slot 1/.test(await text('.mv-fwedit[data-slot="0"] .mv-c')) && !/irmware(?! )|Firmware/.test(fxText), "FX setup: \"Slot 1\", no word that it is a firmware");
+  await shot(join(OUT, "page-inst-fxsetup.png"));
+  await edit(19, 0, 0xffff);
+  await esc();
+  await until(`!document.querySelector("#mv-view.open")`, 3000, "closed");
+
+  // ---- States: save, load, reset, download, upload, delete
+  const dl = join(tmp, "dl-inst"), dl2 = join(tmp, "dl-inst2");
+  mkdirSync(dl, { recursive: true }); mkdirSync(dl2, { recursive: true });
+  const zipIn = async (dir) => { let f = null; await untilApi(async () => { f = readdirSync(dir).find((x) => /\.zip$/.test(x)); return !!f; }, 8000); return f ? join(dir, f) : null; };
+  await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dl, eventsEnabled: true });
+  const pad = (k) => `#mv-sv .mv-sv-pad[data-k="${k}"]`, act = (a) => `#mv-sv .mv-sv-sel [data-act="${a}"]`, META = "#mv-sv .mv-sv-sel .meta";
+  const used = async (k) => !!((await storeNow()).slots[0].used >>> k & 1), proj = async (k) => !!((await storeNow()).used >>> k & 1);
+  const row = async (k) => { await tap(pad(k)); await until(`document.querySelector('#mv-sv .mv-sv-sel[data-k="${k}"]')`, 3000, `pad ${k + 1}'s row`); await sleep(400); };
+  await poke(0, 100);
+  ok(await untilApi(async () => (await val(0)) === 100, 4000), "its Level set to 100");
+  await js(`(() => { const b = document.getElementById("mv-sv-body"); window.__body = []; new MutationObserver(() => __body.push(b.textContent)).observe(b, { childList: true }); return true; })()`);
+  await click("#mv-statesbtn");
+  await until(`!document.getElementById("mv-sv").hidden && document.querySelectorAll("#mv-sv .mv-sv-pad").length === 32`, 5000, "the States");
+  ok(!(await js(`__body.some((t) => /Felucca/.test(t))`)), "States opens with nothing of Felucca, not even at first");
+  const sl =await js(`(() => { const b = document.querySelector('#mv-sv .mv-sv-slot[data-slot="0"]'); return b.querySelector("b").textContent + " " + b.querySelector(".v").textContent; })()`);
+  ok(sl === "Sine Test 1.2.3 · playing", `States: its slot, "${sl}"`);
+  await row(2); await tap(act("save"));
+  ok(await untilApi(() => used(2), 8000) && await until(`document.querySelector('${pad(2)}').classList.contains("full")`, 4000, "full"), "Save the sound into state 3");
+  ok(await until(`/^Sine Test 1\\.2\\.3 · saved /.test((document.querySelector(${JSON.stringify(META)}) || {}).textContent)`, 5000, "its details")
+    && !(await js(`/flash|working memory|firmware/i.test(document.getElementById("mv-sv").innerText)`)), `its row: "${await text(META)}"; no word of a firmware, a flash or working memory`);
+  await poke(0, 20);
+  await untilApi(async () => (await val(0)) === 20, 4000);
+  await tap(act("load"));
+  ok(await untilApi(async () => (await val(0)) === 100, 8000), "Load state 3: its Level is 100 again");
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await row(0); await tap(act("reset"));
+  const q1 = await text("#mv-sv .mv-sv-ask");
+  ok(/Reset project 20's sound to default\? Sine Test restarts as first installed/.test(q1), `Reset to default asks first ("${q1}")`);
+  await tap(act("yes"));
+  ok(await untilApi(async () => { const x = await val(0); return x > 50 && x < 80; }, 8000), `reset: its Level is the module's own (${await val(0)})`);
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await row(2); await tap(act("download"));
+  const file = await zipIn(dl), inZip = file ? unzipStored(readFileSync(file)) : new Map();
+  ok([...inZip].some(([n, b]) => n === "state-02.bin" && b.subarray(0, 8).toString() === "RFM1INST") && [...inZip].some(([n, b]) => n === "state-02.json" && /sw-testsine/.test(b.toString())),
+    `Download: a file with its sound and whose it is (${[...inZip.keys()].join(", ")})`);
+  await row(6); await tap(act("upload")); await pick(file || "none");
+  ok(await untilApi(() => used(6), 8000), "Upload it as state 7");
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await poke(0, 20); await untilApi(async () => (await val(0)) === 20, 4000);
+  await row(6); await tap(act("load"));
+  ok(await untilApi(async () => (await val(0)) === 100, 8000), "state 7 loaded: its Level is 100");
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await row(2); await tap(act("delete")); await tap(act("yes"));
+  ok(await untilApi(async () => !(await used(2)), 8000), "Delete state 3 (asked first)");
+  await shot(join(OUT, "page-inst-states.png"));
+
+  // ---- projects: what a slot holds is named, also when no slot holds it now; a project's copy brings it back
+  await tap("#mv-sv-tab-projects");
+  await until(`document.querySelector('${pad(19)}.cur')`, 4000, "Projects");
+  await tap(pad(19));   // (the open one: saved)
+  ok(await until(`/slots: 1 Sine Test$/.test((document.querySelector(${JSON.stringify(META)}) || {}).textContent)`, 8000, "its row"), `project 20 saved: "${await text(META)}"`);
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await row(20); await tap(act("new"));
+  await untilApi(async () => { const j = await storeNow(); return j.open === 20 && !j.loading; }, 8000);
+  await load(0, "felucca");   // (project 21: Felucca)
+  ok(await felucca(), "project 21, new: Felucca in its slot 1");
+  await until(`!FM1MoveStore.busy && FM1MoveStore.data.slots[0] && FM1MoveStore.data.slots[0].id === "felucca"`, 8000, "done");
+  await row(19);
+  ok(await until(`/slots: 1 Sine Test$/.test(document.querySelector(${JSON.stringify(META)}).textContent)`, 5000, "project 20's row"), `project 20's row with no Sine Test loaded: "${await text(META)}"`);
+  await tap("#mv-sv-tab-states"); await row(9);
+  expect4xx.push("/api/store/put?kind=state&slot=0&k=9");
+  await tap(act("upload")); await pick(file || "none");
+  ok(await until(`/state of Sine Test 1\\.2\\.3, and slot 1 runs Felucca: a state loads only into what it was saved from/.test(document.querySelector("#mv-sv .mv-fs-foot [role=status]").textContent)`, 8000, "the refusal"),
+    `its state into Felucca's slot: refused, "${await said()}"`);
+  await tap("#mv-sv-tab-projects"); await row(19);
+  await tap(act("dup")); await tap(pad(21));
+  ok(await untilApi(() => proj(21), 8000), "Duplicate project 20 into 22");
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dl2, eventsEnabled: true });
+  await row(19); await tap(act("download"));
+  const pf = await zipIn(dl2);
+  ok(pf && [...unzipStored(readFileSync(pf))].some(([n, b]) => /\.fw1\.bin$/.test(n) && b.subarray(0, 8).toString() === "RFM1INST"), "Download project 20: its sound is in the file");
+  await row(22); await tap(act("upload")); await pick(pf || "none");
+  ok(await untilApi(() => proj(22), 8000), "Upload it as project 23");
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await row(22); await tap(act("open"));
+  ok(await untilApi(async () => (await slotId(0)) === "sw-testsine" && (await val(0)) === 100, 20000), `Open project 23: Sine Test, its Level ${await val(0)}`);
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await shot(join(OUT, "page-inst-projects.png"));
+  await js(`(FM1MoveStore.close(), true)`);
+  await shows("Sine Test");
+  await sleep(600);
+  v = await look();
+  ok(/^Sine Test/.test(v.note || "") && !v.panel && !v.mini && !v.px, "the page after the project: the instrument, nothing of Felucca");
+
+  // ---- two slots with the same one; a reload
+  await load(1, "sw-testsine"); await play(0);
+  await until(`FM1MoveUi.inst.now && FM1MoveUi.inst.now.slot === 0`, 5000, "slot 1");
+  await play(1);
+  ok(await until(`FM1MoveUi.inst.now && FM1MoveUi.inst.now.slot === 1 && document.querySelector('.mv-chip.on[data-slot="1"]')`, 5000, "slot 2"), "the same instrument in two slots: the note is slot 2's when that one plays (its colour, its meter)");
+  await cdp("Page.reload", { ignoreCache: false });
+  ok(await until(`window.FM1MoveUi && FM1MoveUi.inst && FM1MoveUi.inst.now && FM1MoveUi.inst.now.slot === 1 && document.querySelector('.mv-chip.on[data-slot="1"] .mv-nm')`, 20000, "the reload"), "a reload while it plays: the note again");
+  await sleep(1500);
+  v = await look(1);
+  ok(/^Sine Test/.test(v.note || "") && !v.panel && v.chip === "Sine Test 1.2.3" && (await slotId(1)) === "sw-testsine", `.. no panel, nothing loaded over it ("${v.title}")`);
+
+  // ---- a firmware in its place, from the page's own menu
+  await wires();
+  await click('.mv-chip[data-slot="1"] .mv-chev');
+  await until(`document.querySelector('.mv-pop .mv-pop-item[data-id="felucca"]')`, 5000, "slot 2's menu");
+  ok(!(await js(`[...document.querySelectorAll(".mv-pop .mv-pop-item[data-id]")].some((e) => /^sw-/.test(e.dataset.id))`)), "the page's menu: firmwares only");
+  await click('.mv-pop .mv-pop-item[data-id="felucca"]');
+  ok(await untilApi(async () => (await slotId(1)) === "felucca", 20000) && await felucca(), "Felucca from the menu in its place: its panel");
+  await until(`!FM1MoveUi.inst.now && document.querySelector('.mv-chip[data-slot="1"] .mv-nm').textContent === "Felucca" && document.querySelector('.mv-chip[data-slot="1"] canvas').getContext("2d").getImageData(0, 0, 48, 48).data.some((x) => x)`, 6000, "its small screen");
+  await sleep(1200);
+  v = await look(1);
+  const lit = await js(`FM1Site.screen().pixels.reduce((n, x) => n + (x ? 1 : 0), 0)`);
+  ok(v.note === null && v.left === "" && v.panel && v.mini && !v.wave && v.px && v.title === "Felucca · RemoteFM1 on Move" && v.src && lit > 2000,
+    `nothing of the instrument is left: the note gone, the panel, ${lit} pixels of its screen, its small screen, Source ("${v.title}")`);
+  ok(!(await sent()).some((x) => x.startsWith("1 ")) && !(await js(`FM1MoveUi.o.controls.keySrc.some((x) => x)`)), "no key came with the change");
+  await js(`(document.activeElement && document.activeElement.blur(), true)`);
+  await down("KeyS", "s", 83);
+  const heard = await untilApi(async () => (await status()).peak > 1000, 4000);
+  await up("KeyS", "s", 83);
+  const s2 = await sent();
+  ok(heard && s2.some((x) => /^1 \d+ [1-9]/.test(x)), `its keys play it again (${s2.slice(0, 2).join(", ")})`);
+
+  // ---- a module whose name, version and description are markup
+  ok(await load(1, MARK.id), `a module named ${MARK.name} over it`);
+  await shows(MARK.name);
+  await sleep(800);
+  const where = { note: await text(".mv-inst-n"), chip: await text('.mv-chip[data-slot="1"] .mv-nm'), header: await text("#fw-name") };
+  v = await look(1);
+  const kind = await text(".mv-inst-k");
+  await js(`(FM1MoveUi.o.sheet.open(), true)`);
+  await until(`document.querySelector(".sheet.open .fw-top b")`, 3000, "the sheet");
+  where.settings = await text(".sheet .fw-top b");
+  await js(`(FM1MoveUi.o.sheet.close(), true)`);
+  await until(`!document.querySelector(".sheet.open")`, 3000, "closed");
+  await edit(22, 3, 0);
+  await key("KeyM", { alt: true, keyName: "µ", vk: 77 });
+  await until(`document.querySelector("#mv-view.open") && document.querySelector('.mv-strip[data-slot="1"] .mv-name')`, 5000, "the Mixer");
+  where.mixer = await text('.mv-strip[data-slot="1"] .mv-name');
+  await sleep(500);
+  const over = await js(`document.documentElement.scrollWidth - innerWidth`);
+  await esc();
+  await until(`!document.querySelector("#mv-view.open")`, 3000, "closed");
+  await click("#mv-smpbtn");
+  await until(`document.querySelector('#mv-smp.open .mv-tab[data-tab="0"]')`, 5000, "the Sampler");
+  await sleep(500);   // (it slides in)
+  await click('#mv-smp .mv-tab[data-tab="0"]');   // (Record: it opens on the tab it was left on)
+  await until(`document.querySelector('#mv-smp.open [data-ctl="source"] [data-v="2"]')`, 5000, "Record");
+  where.sampler = await text('#mv-smp [data-ctl="source"] [data-v="2"]');
+  await esc();
+  await until(`!document.querySelector("#mv-smp.open")`, 3000, "closed");
+  await js(`(FM1MoveStore.open("states", 1), true)`);
+  await until(`(document.querySelector('#mv-sv .mv-sv-slot[data-slot="1"] b') || {}).textContent === ${JSON.stringify(MARK.name)}`, 5000, "its slot");
+  where.states = await text('#mv-sv .mv-sv-slot[data-slot="1"] b');
+  await js(`(FM1MoveStore.show("projects"), true)`);
+  await tap(pad(22));
+  await until(`/ 2 /.test((document.querySelector(${JSON.stringify(META)}) || {}).textContent)`, 6000, "the project's row");
+  where.project = (/, 2 (.*)$/.exec((await text(META)) || "") || [])[1];
+  await until(`!FM1MoveStore.busy`, 8000, "done");
+  await js(`(FM1MoveStore.close(), true)`);
+  const wrong = Object.entries(where).filter(([, x]) => x !== MARK.name).map(([k, x]) => `${k}: ${x}`);
+  ok(!wrong.length && kind === `Schwung instrument ${MARK.version}` && v.title === `${MARK.name} · RemoteFM1 on Move` && v.chip === `${MARK.name} ${MARK.version}`,
+    `its name shown as it is written (${Object.keys(where).join(", ")}, the title), its version too${wrong.length ? `; NOT in ${wrong.join("; ")}` : ""}`);
+  ok(await noMarkup(), "none of it became markup, none of it ran");
+  ok(v.sw <= 0 && over <= 0, `its long name: no sideways scroll (${v.sw}, ${over})`);
+  await shot(join(OUT, "page-inst-markup.png"));
+
+  // ---- unloaded, and a firmware there again
+  await click('.mv-chip[data-slot="1"] .mv-chev');
+  await tap('.mv-pop [data-unload="1"]');
+  ok(await untilApi(async () => !(await slotId(1)), 10000) && await until(`document.querySelector('.mv-chip[data-slot="1"].empty')`, 5000, "chip 2 empty"), "Unload slot 2 from its menu");
+  await sleep(800);
+  v = await look(1);
+  ok(v.chip.trim() === "Load into 2" && !v.wave && !v.px && !JSON.stringify(v).includes("Mark"), `its chip empty, no wave, its name nowhere (${v.chip.trim()}, "${v.title}")`);
+  const a1 = await active(), i1 = await slotId(a1);
+  ok(i1 ? /^Sine Test/.test(v.note || "") && !v.panel : v.note === null && v.panel && v.title === "RemoteFM1 on Move", `slot ${a1 + 1} plays (${i1 || "empty"}) and that is what shows`);
+  await play(0); await shows("Sine Test");
+  await edit(17, 0, 0);
+  await untilApi(async () => !(await slotId(0)), 8000);
+  await until(`!FM1MoveUi.inst.now`, 5000, "unloaded");
+  await sleep(600);
+  v = await look();
+  ok(v.note === null && v.left === "" && v.panel && v.empty && v.title === "RemoteFM1 on Move" && v.name === "" && v.ver === "", `the last one unloaded: no note, the plain panel ("${v.title}")`);
+  await load(0, "felucca"); await play(0);
+  ok(await felucca(), "Felucca loaded there: its panel");
+
+  // ---- the phone
+  await load(0, MARK.id); await load(1, "sw-testsine"); await play(1);
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  await cdp("Page.reload", { ignoreCache: false });
+  ok(await until(`window.FM1MoveUi && FM1MoveUi.inst && FM1MoveUi.inst.now && (document.querySelector("#mv-slotbtn .mv-sb-n") || {}).textContent === "Sine Test"`, 20000, "the phone page"), "the phone: the slot button names it");
+  await sleep(1200);
+  const geo = () => js(`(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(), b = r("#mv-slotbtn"), art = r(".mv-inst-art"), t = r(".mv-inst-t"), n = r(".mv-inst-n"), e = document.querySelector("#mv-slotbtn .mv-mini-w"), ne = document.querySelector(".mv-inst-n");
+    return { sw: document.documentElement.scrollWidth, panel: !!document.getElementById("device").getClientRects().length, clear: art.top >= b.bottom, inside: t.bottom <= innerHeight && n.left >= 0 && n.right <= innerWidth,
+      mini: !!e.querySelector("canvas").getClientRects().length, wave: !!e.querySelector(".mv-wave").getClientRects().length, cut: ne.scrollHeight > ne.clientHeight + 2 }; })()`);
+  const fits = (g) => g.sw <= 390 && !g.panel && g.clear && g.inside && !g.mini && g.wave && !g.cut;
+  let g = await geo();
+  ok(fits(g), `the note fits, a wave on the button (${JSON.stringify(g)})`);
+  await shot(join(OUT, "page-inst-phone.png"));
+  await click("#mv-slotbtn");
+  ok(await until(`document.querySelectorAll(".mv-ipmenu .mv-iprow").length === 3 && document.querySelector('.mv-ipmenu .mv-iprow[data-slot="0"] b').textContent === ${JSON.stringify(MARK.name)} && document.querySelector('.mv-ipmenu .mv-iprow[data-slot="1"] .mv-wave').getClientRects().length`, 4000, "the slot menu"),
+    "the slot menu: both, each with its wave");
+  await sleep(400);
+  const mw = await js(`document.documentElement.scrollWidth`);
+  await shot(join(OUT, "page-inst-phone-menu.png"));
+  await click('.mv-ipmenu .mv-iprow[data-slot="0"]');
+  await shows(MARK.name);
+  await sleep(600);
+  g = await geo();
+  ok(mw <= 390 && fits(g), `the long name fits the phone too (${JSON.stringify(g)})`);
+  await shot(join(OUT, "page-inst-phone-long.png"));
+  for (const [b, sel, name] of [["mv-ip-mix", "#mv-view.open .mv-ph-strip", "Mixer"], ["mv-ip-states", "#mv-sv .mv-sv-pad", "States"]]) {
+    await click("#mv-slotbtn");
+    await until(`document.getElementById("${b}")`, 3000, "the menu");
+    await sleep(300);
+    await click(`#${b}`);
+    const there = await until(`document.querySelector("${sel}") && document.querySelector("${sel}").getClientRects().length`, 5000, sel);
+    await sleep(700);
+    const w = await js(`document.documentElement.scrollWidth`);
+    ok(there && w <= 390, `the phone's ${name} with it: no sideways scroll (${w})`);
+    await shot(join(OUT, `page-inst-phone-${name.toLowerCase()}.png`));
+    if (name === "Mixer") await click(".mv-close"); else await js(`(FM1MoveStore.close(), true)`);
+    await sleep(500);
+  }
+  ok(await noMarkup(), "the phone: none of it became markup");
+  await load(0, "felucca"); await play(0);
+  ok(await felucca() && await until(`!FM1MoveUi.inst.now && !document.body.classList.contains("mv-inst") && document.querySelector("#mv-slotbtn .mv-sb-n").textContent === "Felucca"`, 8000, "Felucca on the phone"), "Felucca there again: the phone's panel");
+}
+
+
 console.log(`page_e2e (${BASE}, container ${cid.slice(0, 12)})${ONLY ? `, only: ${ONLY}` : ""}`);
 try {
   ok(await untilApi(async () => !!(await slotId(0)), 20000), "the host runs on the simulator (its status answers)");
@@ -898,6 +1294,8 @@ navigator.requestMIDIAccess({ sysex: true }).then((a) => {
     await cdp("Page.reload", { ignoreCache: false });
     ok(await until(`window.FM1MoveUi && document.getElementById("mv-slotbtn").offsetParent && FM1Site.current().info`, 20000, "the phone page"), "the phone page");
     await helpPhone();
+  } else if (ONLY === "inst") {
+    await instChecks();
   } else if (ONLY === "sampler") {
     // ---- --only=sampler: the Sampler window alone (tests/sampler_suite.sh). ChoralRoot into slot 2 through the API
     // (as the slots section leaves it), slot 1 playing, then the window on the desktop and on the phone; no docs/ shots
@@ -1500,6 +1898,9 @@ navigator.requestMIDIAccess({ sysex: true }).then((a) => {
   await js(`(() => { window.fetch = window.__wfFetch; FM1MoveUi.wifi.pass.value = ""; })()`);
   await esc();
   ok(await until(`document.getElementById("mv-wf").hidden`, 3000, "Esc"), "Esc closes FM-1 Wi-Fi");
+
+  // ---- a Schwung instrument on the page
+  await instChecks();
   }   // (the whole page; --only=sampler is the branch above)
 
   const bad = [...responses].filter(([u, s]) => s >= 400 && !expect4xx.some((x) => u.includes(x)));

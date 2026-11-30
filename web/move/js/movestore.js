@@ -3,17 +3,17 @@
 // tabs, from the header's States and Projects caps (desktop), a slot's load menu ("States of slot n"), the phone's slot
 // menu. Everything acts on the Move's own States and projects through the host (src/web.c /api/store, engine.h
 // engine_store: the same work as the Move's pads), so the page and the Move always agree; nothing is kept in the browser.
-//   - States: a slot's firmware's 32 States as the Move's pads (4 rows of 8, state 1 top left). (rfm1cs 0.14.0, the
+//   - States: a slot's 32 States (its firmware's, or its Schwung instrument's) as the Move's pads (4 rows of 8, state 1 top left). (rfm1cs 0.14.0, the
 //     owner's 2026-11-24) State 1 is the open project's own sound (white, PROJECT): Save now (the project's save),
 //     Download (the project's copy as a state file), Upload (replaces it and loads it: asked first), Reset to default
-//     (the firmware restarts as first installed: asked first; Undo on the Move). States 2..32 are a library shared by
+//     (it restarts as first installed: asked first; Undo on the Move). States 2..32 are a library shared by
 //     all projects, empty / stored (the slot's colour), never changed by playing: Load into the project, Save the
 //     sound here / over it (asked first), Download (a .zip: its flash image, its working memory, its .json), Upload (a
 //     state file of this firmware: another firmware's is refused by the Move in plain words), Reset to default (the
 //     firmware as first installed stored there), Delete (asked first). The other two slots one tap away.
 //   - Projects: the sequencer's 32 projects (project 1 top left) in their colours, the open one white. A tap on the open
 //     one saves it ("Saved"); an empty one: New project (rfm1cs 0.14.0's rfm_move_project_new) or Upload; Open, Save, Duplicate (then a tap on an empty slot), Download (a .zip: the project, its
-//     FX state, its firmwares' copies, so it restores its sound on another Move), Upload (that .zip, or a .rfmmove
+//     FX state, its slots' sounds, so it restores its sound on another Move), Upload (that .zip, or a .rfmmove
 //     from RemoteFM1's web player), Delete (asked first).
 //   - live: the mix's store_ver (each change on the Move) reads GET /api/store again.
 //   mountMoveStore({ store, toast }) -> { view } (view.open("states" | "projects", slot?), view.close(), view.toggle(tab))
@@ -152,6 +152,9 @@ export class StoreView {
     this.tab = tab;
     if (slot !== this.slot) this.sel.states = null;
     this.slot = slot;
+    // (what was read before the Move changed is not shown: something else may be in a slot by now)
+    const v = this.store.mix && this.store.mix.store_ver;
+    if (v != null && v !== this.ver) this.data = null;
     this.isOpen = true; this.el.hidden = this.scrim.hidden = false; this.el.focus();
     this.render(); this.refresh();
   }
@@ -183,7 +186,11 @@ export class StoreView {
     for (let s = 0; s < NSLOT; s++) if (this.slotInfo(s)) return s;
     return this.slot != null ? this.slot : a;
   }
-  fwName(id) { const f = this.store.firmwares().find((x) => x.id === id); return f ? f.name : id; }
+  // a firmware's name, or an instrument's (the store's "instruments": those on this Move; one that is not: its id)
+  fwName(id) {
+    const f = this.store.firmwares().find((x) => x.id === id), n = (this.data && this.data.instruments) || {};
+    return f ? f.name : Object.hasOwn(n, id) ? n[id] : id.replace(/^sw-/, "");
+  }
 
   // ---- render
   render() {
@@ -210,7 +217,7 @@ export class StoreView {
 
   renderStates() {
     const s = this.curSlot(), si = this.slotInfo(s);
-    const slots = h("div", { class: "mv-sv-slots", role: "group", "aria-label": "Firmware slot" }, [0, 1, 2].map((i) => {
+    const slots = h("div", { class: "mv-sv-slots", role: "group", "aria-label": "Slot" }, [0, 1, 2].map((i) => {
       const x = this.slotInfo(i), c = this.store.colorOf(i);
       return h("button", { class: "mv-sv-slot", "data-slot": i, disabled: !x, "aria-pressed": i === s && x ? "true" : "false", style: { "--c": x ? x.color || c : null },
         onclick: () => { this.slot = i; this.sel.states = null; this.inline = null; this.render(); } },
@@ -219,7 +226,7 @@ export class StoreView {
     }));
     if (!si) {
       this.info.textContent = "";
-      return [slots, h("p", { class: "mv-sv-note" }, this.data ? "No firmware in this slot: load one from its chip, then its States are here." : "Reading the Move…")];
+      return [slots, h("p", { class: "mv-sv-note" }, this.data ? "Nothing in this slot." : "Reading the Move…")];
     }
     // (rfm1cs 0.14.0, the owner's 2026-11-24) pad 1 is the open project's own sound; pads 2..32 a library shared by
     // all projects (nothing in it changes by playing)
@@ -248,17 +255,17 @@ export class StoreView {
     let acts;
     const q = this.inline;
     if (q && q.k === 0 && q.tab === "states") {
-      if (q.kind === "reset") acts = this.askRow(`Reset ${lname} to default? The firmware restarts as first installed (Undo on the Move brings it back).`,
+      if (q.kind === "reset") acts = this.askRow(`Reset ${lname} to default? ${si.name} restarts as first installed (Undo on the Move brings it back).`,
         () => this.stateOp("state-reset", s, si, 0), "Reset it");
       else if (q.kind === "upload") acts = this.askRow(q.text, () => this.stateUpload(s, si, 0, q.file, 1), "Replace and load it", "primary");
     } else {
       acts = h("div", { class: "mv-sv-acts" },
         this.pill("Save now", IC.save, () => this.projectSave(pj), "primary", { act: "save", disabled: pj < 0, title: "The project saved now, this sound with it" }),
-        this.pill("Download", IC.down, () => this.stateDownload(s, si, 0), "", { act: "download", disabled: pj < 0, title: "This project's copy of the firmware as a state file" }),
+        this.pill("Download", IC.down, () => this.stateDownload(s, si, 0), "", { act: "download", disabled: pj < 0, title: "This project's sound as a state file" }),
         this.pill("Upload…", IC.up, () => this.pickFile((f) => { this.inline = { tab: "states", k: 0, kind: "upload", file: f,
           text: `Replace ${lname} with ${f.name} and load it?` }; this.render(); }), "", { act: "upload", disabled: pj < 0 }),
         this.pill("Reset to default", IC.reset, () => { this.inline = { tab: "states", k: 0, kind: "reset" }; this.render(); }, "", { act: "reset", disabled: pj < 0,
-          title: "The firmware as first installed: it restarts fresh" }));
+          title: `${si.name} as first installed: it restarts fresh` }));
     }
     return h("div", { class: "mv-sv-sel", "data-k": 0 }, title, meta, acts);
   }
@@ -266,29 +273,29 @@ export class StoreView {
   stateRow(s, si, k) {
     const full = si.used >>> k & 1, key = `${si.id}:${k}`, m = this.meta.get(key);
     if (full && !m && !this.busy) this.readMeta(si.id, k);   // (not while a request is under way: its file may not be there yet)
-    const title = h("h4", {}, `State ${k + 1}`);
+    const title = h("h4", {}, `State ${k + 1}`), inst = this.store.slot(s).inst;   // (an instrument's: no working memory, no flash)
     const meta = h("div", { class: "meta", "data-meta": key },
-      !full ? "Empty." : m && !m.pending && m.id ? `${this.fwName(m.id || si.id)} ${m.version || "?"}${m.version && m.version !== si.version ? ` (this slot runs ${si.version})` : ""}${m.saved ? ` · saved ${when(m.saved)}` : ""}${m.fresh ? " · as first installed" : m.mem ? " · with its working memory" : " · its flash only"}` : `${si.name}`);
+      !full ? "Empty." : m && !m.pending && m.id ? `${this.fwName(m.id || si.id)} ${m.version || "?"}${m.version && m.version !== si.version ? ` (this slot runs ${si.version})` : ""}${m.saved ? ` · saved ${when(m.saved)}` : ""}${m.fresh ? " · as first installed" : inst ? "" : m.mem ? " · with its working memory" : " · its flash only"}` : `${si.name}`);
     let acts;
     const q = this.inline, pj = si.proj;
     if (q && q.k === k && q.tab === "states") {
       if (q.kind === "delete") acts = this.askRow(`Delete state ${k + 1}? It cannot be undone from the page.`, () => this.stateOp("state-delete", s, si, k), "Delete");
-      else if (q.kind === "reset") acts = this.askRow(`Reset state ${k + 1} to default? It holds the firmware as first installed instead of its sound.`, () => this.stateOp("state-reset", s, si, k), "Reset it");
+      else if (q.kind === "reset") acts = this.askRow(`Reset state ${k + 1} to default? It holds ${si.name} as first installed instead of its sound.`, () => this.stateOp("state-reset", s, si, k), "Reset it");
       else if (q.kind === "over") acts = this.askRow(`Save the sound as it is now over state ${k + 1}?`, () => this.stateOp("state-save", s, si, k, { replace: 1 }), "Save over it", "primary");
       else if (q.kind === "upload") acts = this.askRow(q.text, () => this.stateUpload(s, si, k, q.file, 1), "Replace it", "primary");
     } else if (!full) {
       acts = h("div", { class: "mv-sv-acts" },
         this.pill("Save the sound here", IC.save, () => this.stateOp("state-save", s, si, k), "primary", { act: "save" }),
         this.pill("Upload a state file…", IC.up, () => this.pickFile((f) => this.stateUpload(s, si, k, f, 0)), "", { act: "upload" }),
-        this.pill("Reset to default", IC.reset, () => this.stateOp("state-reset", s, si, k), "", { act: "reset", title: "Store the firmware as first installed here" }));
+        this.pill("Reset to default", IC.reset, () => this.stateOp("state-reset", s, si, k), "", { act: "reset", title: `Store ${si.name} as first installed here` }));
     } else {
       acts = h("div", { class: "mv-sv-acts" },
         this.pill("Load into the project", IC.load, () => this.stateOp("state-load", s, si, k), "primary", { act: "load",
           title: `Replaces ${pj >= 0 ? `project ${pj + 1}'s` : "the project's"} sound (Undo on the Move brings it back); this state is not changed by playing` }),
         this.pill("Save the sound over it", IC.save, () => { this.inline = { tab: "states", k, kind: "over" }; this.render(); }, "", { act: "save" }),
-        this.pill("Download", IC.down, () => this.stateDownload(s, si, k), "", { act: "download", title: "This state as a file: its flash image, its working memory, its .json" }),
+        this.pill("Download", IC.down, () => this.stateDownload(s, si, k), "", { act: "download", title: "This state as a file" }),
         this.pill("Upload…", IC.up, () => this.pickFile((f) => { this.inline = { tab: "states", k, kind: "upload", file: f, text: `Replace state ${k + 1} with ${f.name}?` }; this.render(); }), "", { act: "upload" }),
-        this.pill("Reset to default", IC.reset, () => { this.inline = { tab: "states", k, kind: "reset" }; this.render(); }, "", { act: "reset", title: "This state holds the firmware as first installed" }),
+        this.pill("Reset to default", IC.reset, () => { this.inline = { tab: "states", k, kind: "reset" }; this.render(); }, "", { act: "reset", title: `This state holds ${si.name} as first installed` }),
         this.pill("Delete", IC.trash, () => { this.inline = { tab: "states", k, kind: "delete" }; this.render(); }, "danger", { act: "delete" }));
     }
     return h("div", { class: "mv-sv-sel", "data-k": k }, title, meta, acts);
@@ -351,10 +358,10 @@ export class StoreView {
         onclick: () => this.projectTap(i) });
     }));
     const note = dup != null ? h("div", { class: "mv-sv-sel", "data-dup": dup }, h("h4", {}, `Duplicate project ${dup + 1}`),
-      h("div", { class: "mv-sv-ask" }, h("span", { class: "grow" }, "Tap an empty slot for the copy (its firmwares' copies go with it)."),
+      h("div", { class: "mv-sv-ask" }, h("span", { class: "grow" }, "Tap an empty slot for the copy (its sounds go with it)."),
         h("button", { class: "pill ghost", "data-act": "no", onclick: () => { this.dupFrom = null; this.render(); } }, "Cancel")))
       : k != null ? this.projectRow(k, by.get(k), used, open, loading)
-      : h("p", { class: "mv-sv-note" }, "Tap a project. The open one (white) is the Move's; tap it to save it now. Projects keep their firmwares and each firmware's sound.");
+      : h("p", { class: "mv-sv-note" }, "Tap a project. The open one (white) is the Move's; tap it to save it now. Projects keep what is in each slot and its sound.");
     return [grid, note];
   }
   projectTap(i) {
@@ -383,11 +390,11 @@ export class StoreView {
       : p && p.read === "newer" ? "Newer: a project file this Move's RemoteFM1 does not read yet (left as it is)."
       : p && p.read === "damaged" ? "Damaged: its file cannot be read (left as it is)."
       : p && p.read === "reading" ? "Reading…"
-      : `${p ? `${p.bpm} BPM · ${p.clips} clip${p.clips === 1 ? "" : "s"}` : ""}${fws.length ? ` · firmwares: ${fws.join(", ")}` : p ? " · no firmwares" : ""}`);
+      : `${p ? `${p.bpm} BPM · ${p.clips} clip${p.clips === 1 ? "" : "s"}` : ""}${fws.length ? ` · slots: ${fws.join(", ")}` : p ? " · empty slots" : ""}`);
     let acts;
     const q = this.inline;
     if (q && q.k === k && q.tab === "projects") {
-      if (q.kind === "delete") acts = this.askRow(isOpen ? `Delete project ${k + 1}? It is open: the Move keeps playing an empty project in its place.` : `Delete project ${k + 1} with its firmwares' copies? It cannot be undone from the page.`,
+      if (q.kind === "delete") acts = this.askRow(isOpen ? `Delete project ${k + 1}? It is open: the Move keeps playing an empty project in its place.` : `Delete project ${k + 1} with its sounds? It cannot be undone from the page.`,
         () => this.run(`Deleting project ${k + 1}…`, k, () => ask({ op: "project-delete", k })), "Delete");
       else if (q.kind === "upload") acts = this.askRow(`Replace project ${k + 1} with ${q.file.name}?`, () => this.projectUpload(k, q.file, 1), "Replace it", "primary");
     } else if (!full && !isOpen) {
@@ -399,8 +406,8 @@ export class StoreView {
       acts = h("div", { class: "mv-sv-acts" },
         isOpen ? this.pill("Save", IC.save, () => this.projectSave(k), "primary", { act: "save" })
           : this.pill("Open", IC.open, () => this.run(`Opening project ${k + 1}…`, k, () => ask({ op: "project-open", k })), "primary", { act: "open", disabled: loading }),
-        full ? this.pill("Duplicate", IC.copy, () => { this.dupFrom = k; this.render(); }, "", { act: "dup", title: "A copy in an empty slot, with its firmwares' copies" }) : null,
-        full ? this.pill("Download", IC.down, () => this.projectDownload(k, isOpen), "", { act: "download", title: "This project as a file: the project, its FX, its firmwares' copies" }) : null,
+        full ? this.pill("Duplicate", IC.copy, () => { this.dupFrom = k; this.render(); }, "", { act: "dup", title: "A copy in an empty slot, with its sounds" }) : null,
+        full ? this.pill("Download", IC.down, () => this.projectDownload(k, isOpen), "", { act: "download", title: "This project as a file: the project, its FX, its slots' sounds" }) : null,
         !isOpen ? this.pill("Upload…", IC.up, () => this.pickFile((f) => { this.inline = { tab: "projects", k, kind: "upload", file: f }; this.render(); }), "", { act: "upload" }) : null,
         full || isOpen ? this.pill("Delete", IC.trash, () => { this.inline = { tab: "projects", k, kind: "delete" }; this.render(); }, "danger", { act: "delete" }) : null);
     }

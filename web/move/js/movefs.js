@@ -145,7 +145,7 @@ export class FilesView {
         h("span", { class: "sp" }), h("button", { class: "mv-fs-x", "aria-label": "Close Files", onclick: () => this.close() }, svg(IC.close, 16))),
       h("div", { class: "mv-fs-bar" }, this.upBtn, this.dirBtn, this.zipBtn,
         pill("mv-fs-exp-proj", IC.down, "Export all projects", () => download(zipUrl("move/projects")), "move/projects as a .zip: every sequencer project"),
-        pill("mv-fs-exp-states", IC.down, "Export states", () => download(zipUrl("states")), "states/ as a .zip: every firmware's flash and saved states"),
+        pill("mv-fs-exp-states", IC.down, "Export states", () => download(zipUrl("states")), "states/ as a .zip: every firmware's and instrument's sound and saved states"),
         this.pick),
       this.crumbs, this.ro, this.prog, this.list, h("div", { class: "mv-fs-foot" }, this.info, this.status));
     document.body.append(this.scrim, this.el);

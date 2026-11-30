@@ -34,7 +34,7 @@ export function mountMoveFiles({ sheet, toast }) {
       pill("mv-browse", IC.files, "Browse files", () => { sheet.close(); view.open(""); }, "The file browser: download, upload, rename, delete")),
     h("div", { class: "pills two" },
       pill("mv-exp-proj", IC.down, "Export all projects", () => download(zipUrl("move/projects")), "move/projects as a .zip"),
-      pill("mv-exp-states", IC.down, "Export states", () => download(zipUrl("states")), "states/ as a .zip: every firmware's flash and saved states")),
+      pill("mv-exp-states", IC.down, "Export states", () => download(zipUrl("states")), "states/ as a .zip: every firmware's and instrument's sound and saved states")),
     prog, h("div", { class: "bar" }, info, pick));
 
   function render() {

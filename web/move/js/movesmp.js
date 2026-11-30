@@ -5,7 +5,7 @@
 // full-screen dark sheet on the phone). One state, two views: what shows is the Move's (/ws {"type":"smp"}: src/engine.c
 // smp_json), every change goes to the Move's core (moveui.js OP.SMP_SET: rfm1cs rfm_move_smp_set, as the app's popup)
 // and comes back.
-//   Record  Source (Master, Slot 1..3 by the firmware's name, Input, Stems), Mode (Capture, Bars, Threshold, Manual),
+//   Record  Source (Master, Slot 1..3 by what is in it, Input, Stems), Mode (Capture, Bars, Threshold, Manual),
 //           Length, Threshold, Input level; the record button (OP.SMP_PRESS: Sample in the app); the state (idle,
 //           armed, listening, recording, saving), the bar or the time, the level with the threshold's mark, the wave
 //   Takes   the days, a day's takes newest first (the source's sign, the length, the tempo, the wave): play in the
@@ -179,7 +179,7 @@ export class SmpView {
       ? [h("div", { class: "mv-ph-top" }, h("b", { class: "mv-title" }, "Sampler"), live,
           h("button", { class: "mv-iconbtn mv-close", "aria-label": "Close the Sampler", onclick: () => this.close() }, svg(IC.close, 16))), tabs]
       : [h("div", { class: "mv-bar-top" }, tabs, live, h("span", { class: "mv-spacer" }),
-          h("button", { class: "mv-pill mv-back", onclick: () => this.close() }, "Back to the faceplate", h("span", { class: "mv-val mv-mut" }, "Esc")))];
+          h("button", { class: "mv-pill mv-back", onclick: () => this.close() }, "Back", h("span", { class: "mv-val mv-mut" }, "Esc")))];
     this.body = h("div", { class: `mv-body mv-smp-body mv-smp-tab-${this.tab}` }, this.tab === 2 ? this.kitTab() : !this.on ? this.none() : this.tab ? this.takes() : this.record());
     this.el.classList.toggle("phone", this.ph);
     this.el.replaceChildren(h("div", { class: "mv-head" }, head), this.body);

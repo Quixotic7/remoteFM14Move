@@ -2,12 +2,12 @@
 // The Mix & FX view on RemoteFM1's page served by an Ableton Move (RemoteFM14Move; only when js/host.js ON_MOVE): the
 // Move's FX setup (rfm1cs-abletonmove 0.5.0: one layer, then the Mixer) over the faceplate (the header and its slot
 // chips stay):
-//   T1-3 FX setup  the chain as the Move's pads show it: column 1 the MIDI FX slots (in series), column 3 the firmwares
+//   T1-3 FX setup  the chain as the Move's pads show it: column 1 the MIDI FX slots (in series), column 3 the slots
 //                  (each with its 16-track filter), column 5 the audio FX slots (send buses). The selected slot below:
 //                  an FX slot's module and its own parameter pages (Schwung's ui_hierarchy, as the host planned them:
 //                  8 knob cells a page, gaps as dashes, the pages as tabs), the track a MIDI FX acts on or the sends
-//                  into an audio FX; a firmware's filter and its knobs (level, pan, sends 1..3)
-//   T4 Mixer       a strip per firmware (tracks, 3 sends, pan, level, meter), the 3 FX returns, the master
+//                  into an audio FX; a slot's filter and its knobs (level, pan, sends 1..3)
+//   T4 Mixer       a strip per slot, a firmware's or an instrument's alike (tracks, 3 sends, pan, level, meter), the 3 FX returns, the master
 // The selection follows the Move's (mix.page: the column, mix.focus: the slot; mix.afx[n].pg: a slot's page) and sets
 // it (the PAGE op with the row, the FXPG op). Every edit is one of the host's ops (moveui.js OP: the same core path as
 // the Move's own knobs; parameters by index, FXPAR); what shows is the core's state as /ws reports it.
@@ -110,7 +110,7 @@ export class MixView {
       ? [h("div", { class: "mv-ph-top" }, h("b", { class: "mv-title" }, "Mix & FX"), live,
           h("button", { class: "mv-iconbtn mv-close", "aria-label": "Close Mix & FX", onclick: () => this.close() }, svg(IC.close, 16))), tabs]
       : [h("div", { class: "mv-bar-top" }, tabs, h("span", { class: "mv-mut mv-small" }, "The Move's FX setup and Mixer; either side follows the other."), live,
-          h("span", { class: "mv-spacer" }), h("button", { class: "mv-pill mv-back", onclick: () => this.close() }, "Back to the faceplate", h("span", { class: "mv-val mv-mut" }, "Esc")))];
+          h("span", { class: "mv-spacer" }), h("button", { class: "mv-pill mv-back", onclick: () => this.close() }, "Back", h("span", { class: "mv-val mv-mut" }, "Esc")))];
     this.body = h("div", { class: `mv-body mv-tab-${this.tab}` }, this.tab ? this.mixer() : this.chain());
     this.el.classList.toggle("phone", this.ph);
     this.el.replaceChildren(h("div", { class: "mv-head" }, head), this.body);
@@ -119,7 +119,7 @@ export class MixView {
   }
 
   // ---- bits
-  mini(i, cls = "") { return h("span", { class: `mv-mini-w ${cls}` }, this.minis.canvas(i)); }
+  mini(i, cls = "") { return this.minis.box(i, cls); }
   text(fn, cls = "", tag = "span") { const e = h(tag, { class: cls }); this.up(() => { e.textContent = fn(); }); return e; }
   sendCtl(i, k, small) {
     const st = this.store, mod = () => st.module(1, k), off = () => st.fx(1, k).mod < 0;
@@ -297,7 +297,7 @@ export class MixView {
     }
     const lvl = { key: `level-${i}`, label: `${s.name} level`, get: () => st.slot(i).level | 0, set: (v) => st.edit(OP.MIX, i * 8, v), def: 100, fmt: levelText, color: () => st.colorOf(i) };
     const editor = h("div", { class: "mv-card mv-fxedit mv-fwedit", style: { "--c": st.colorOf(i) }, "data-slot": i },
-      h("div", { class: "mv-row" }, this.mini(i, "s40"), h("div", { class: "mv-grow mv-min0" }, h("div", { class: "mv-h mv-c" }, `Firmware ${i + 1}${i === st.active ? " · playing" : ""}`),
+      h("div", { class: "mv-row" }, this.mini(i, "s40"), h("div", { class: "mv-grow mv-min0" }, h("div", { class: "mv-h mv-c" }, `Slot ${i + 1}${i === st.active ? " · playing" : ""}`),
         h("div", { class: "mv-name mv-ell" }, s.name))),
       h("div", { class: "mv-row" }, h("span", { class: "mv-h mv-grow" }, "Tracks it plays"), this.text(() => tracksText(st.slot(i).filt), "mv-val mv-mut")),
       this.fwCells(i, ph ? 8 : 16),
@@ -309,7 +309,7 @@ export class MixView {
       ph ? null : h("span", { class: "mv-spacer" }),
       ph ? null : h("div", { class: "mv-mut mv-small" }, "On the Move: FX setup, its pad in column 3; the steps are its tracks, knobs 1 to 5 its level, pan and sends."));
     const side = h("div", { class: "mv-col" }, h("div", { class: "mv-h mv-pad" }, "Mixer"),
-      h("div", { class: "mv-card dim mv-col" }, h("span", { class: "mv-mut mv-small" }, "Every firmware's level, pan and sends side by side, with the FX returns and the meters."),
+      h("div", { class: "mv-card dim mv-col" }, h("span", { class: "mv-mut mv-small" }, "Every slot's level, pan and sends side by side, with the FX returns and the meters."),
         h("button", { class: "mv-pill mv-center", onclick: () => this.setTab(1) }, "Open the Mixer")));
     return h("div", { class: "mv-fxdetail" }, editor, side);
   }
@@ -366,7 +366,7 @@ export class MixView {
         this.up(() => c.classList.toggle("dimmed", !st.slot(i).sends[j]));
         side.push(c);
       }
-      if (side.length === 1) side.push(h("p", { class: "mv-mut mv-small" }, "No firmware loaded."));
+      if (side.length === 1) side.push(h("p", { class: "mv-mut mv-small" }, "Nothing loaded."));
     }
     side.push(h("div", { class: "mv-h mv-pad" }, "Pick a module"), this.modList(kind, j));
     return h("div", { class: "mv-fxdetail" }, editor, h("div", { class: "mv-col" }, side));

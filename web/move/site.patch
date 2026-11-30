@@ -1,6 +1,6 @@
 RemoteFM14Move's changes to RemoteFM1's web/site (third_party/RemoteFM1, pinned), for the page the Ableton Move serves.
 SPDX-License-Identifier: GPL-3.0-only (RemoteFM1's site, changed). Applied by scripts/build_site.sh (patch -p1 in the
-copy of web/site), with web/move/js/*.js (host.js, movehost.js, moveui.js, moveslots.js, movemix.js, movebrowse.js, and
+copy of web/site), with web/move/js/*.js (host.js, movehost.js, moveui.js, moveslots.js, moveinst.js, movemix.js, movebrowse.js, and
 fw-browser.js: a copy of RemoteFM1's own, newer than the pinned site) and
 web/move/css/move.css added beside it. Everything is behind one flag,
 js/host.js ON_MOVE (index.html's <meta name="fm1-host" content="web|move">: the build sets "move"), so with "web" the
@@ -11,11 +11,13 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
                  files, MIDI input, Use my FM-1, OMX-27, Move link, recorder, folder, audio input; the Editor talks to the
                  firmware on the Move (movehost.js midi(), moveEditors: remotefm1.com's editor list); the page follows the
                  firmware the Move switches to by itself; the Move's slots and Mix & FX (js/moveslots.js mountMoveUi:
-                 the header's slot chips in place of the firmware picker, the phone's slot button, the Mix & FX view)
+                 the header's slot chips in place of the firmware picker, the phone's slot button, the Mix & FX view);
+                 a Schwung instrument that plays there (state.inst): no firmware, no panel, no keys (js/moveinst.js)
   js/editor-panel.js   on the Move: the engine "move" runs the firmware's own code; a hosted copy from remotefm1.com in
                  the live pages' sandbox (its own shim's tag dropped); a note for an editor that needs Web MIDI; no pop out
   js/sheet.js    on the Move: the firmware page is the Move's firmware browser (js/movebrowse.js sheetPage: the Move's
-                 whole catalog as tiles, downloads); no saves, FM-1, playing, recording sections
+                 whole catalog as tiles, downloads); no saves, FM-1, playing, recording sections; with an
+                 instrument playing: its name and version, nothing of the panel's
   js/panel.js    a layout's buttons may name their legends' size (buttons.font; none of RemoteFM1's do): the Move's
                  phone layout sets 13 px, OCT 15 px (js/moveslots.js), as RemoteFM1 for iOS draws them
 
@@ -183,7 +185,15 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
  
  const $ = (id) => document.getElementById(id);
  const params = new URLSearchParams(location.search);
-@@ -167,7 +172,7 @@
+@@ -43,6 +48,7 @@
+ // ------------------------------------------------------------------ state ---
+ const state = {
+   entry: null, engine: null, wantEngine: null, engineState: "idle", info: null, labels: null, running: false,
++  inst: null,                                               // on the Move: the Schwung instrument that plays ({ slot, id, name, version }; no entry then)
+   theme: presetNamed(prefs.theme, prefs.customTheme) || presetNamed(DEFAULT_THEME),
+   view: params.get("view") === "screen" ? "screen" : params.get("view") === "device" ? "device" : prefs.view || "device",
+   transpose: prefs.transpose | 0, notesPlayKeys: prefs.notesPlayKeys !== false, reachFirmware: !!prefs.reachFirmware,
+@@ -167,7 +173,7 @@
  const engineFor = (e, want) => chooseEngine(e, want, prefs);
  
  async function refreshSaves() {
@@ -192,7 +202,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    if (sheet) sheet.render();
  }
  
-@@ -175,7 +180,7 @@
+@@ -175,7 +181,7 @@
    const e = typeof id === "string" ? findEntry(id) : id;
    if (!e) { toast(`No firmware "${id}" in the catalog.`, "bad"); return; }
    // the running firmware's flash first (some cores write it only when asked: W1)
@@ -201,7 +211,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    if (e.emuNote && !e.native) toast(`${e.name} is known not to run in the emulator: ${e.emuNote}.`, "bad");
    if (state.fwSkin && state.fwSkin.id !== skinIdOf(e)) { state.fwSkin = null; applyTheme(); }
    state.entry = e;
-@@ -186,7 +191,7 @@
+@@ -186,7 +192,7 @@
    hideOffer();
    if (!e.local || e.rfm1) { prefs.last = localRfm1(e) ? RFM1_LAST + e.rfm1.sha256 : e.id; savePrefs(); }
    updateTitle();
@@ -210,7 +220,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
      const u = new URL(location.href);
      if (localRfm1(e)) { u.searchParams.delete("fw"); u.searchParams.delete("engine"); }   // (no deep link: a reload reopens it from prefs.last)
      else {
-@@ -216,6 +221,10 @@
+@@ -216,6 +222,10 @@
    setStatus(`Loading ${e.name}...`);
    if (sheet) sheet.render();
    editorChanged();
@@ -221,35 +231,38 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    try {
      // an emulated firmware's package from where the Hub points now (a gone one: the Hub once more, then the snapshot's)
      if (eng === "emu" && !e.localBytes && e.emu && e.emu.pkg && emuHook && emuHook.fetchPackage) {
-@@ -321,12 +330,25 @@
-   toast(`${why} Playing a test engine instead.`, "bad");
-   setStatus("");
-   try { await player.load({ ...e, name: e.name }, "mock", null); } catch (err) { toast(String(err.message || err), "bad"); }
-+  if (sheet) sheet.render();
-+}
-+
-+// the Move switched firmware itself (its projects view, another track): the page follows it, nothing is loaded
-+function followMove(id) {
-+  const e = id ? findEntry(id) : null;
-+  if ((state.entry ? state.entry.id : null) === (e ? e.id : null)) return;
+@@ -324,17 +334,34 @@
+   if (sheet) sheet.render();
+ }
+ 
++// the Move switched firmware itself (its projects view, another track): the page follows it, nothing is loaded. inst: a
++// Schwung instrument plays there: no firmware, no panel (js/moveinst.js is in its place), and nothing stays held
++function followMove(id, inst = null) {
++  const e = id && !inst ? findEntry(id) : null;
++  if (!inst && !state.inst && (state.entry ? state.entry.id : null) === (e ? e.id : null)) return;
++  if (inst) controls.releaseSrc(0xffff);
++  state.inst = inst;
 +  if (state.fwSkin && (!e || state.fwSkin.id !== skinIdOf(e))) { state.fwSkin = null; applyTheme(); }
 +  state.entry = e; state.wantEngine = state.engine = e ? "move" : null; state.info = null; state.labels = null;
 +  state.engineState = e ? "loading" : "idle";
 +  controls.releaseLatches();
 +  if (e) { prefs.last = e.id; savePrefs(); }
 +  updateTitle();
-   if (sheet) sheet.render();
- }
- 
++  if (sheet) sheet.render();
++}
++
  function updateTitle() {
 -  const e = state.entry;
 -  document.title = e ? `${nameOf(e, state.wantEngine)} · FM-1 Player` : "FM-1 Player";
+-  $("fw-name").textContent = e ? nameOf(e, state.wantEngine) : "";
+-  $("fw-ver").textContent = e ? versionOf(e, state.wantEngine) : "";
 +  const e = state.entry, host = ON_MOVE ? "RemoteFM1 on Move" : "FM-1 Player";
-+  document.title = e ? `${nameOf(e, state.wantEngine)} · ${host}` : host;
-   $("fw-name").textContent = e ? nameOf(e, state.wantEngine) : "";
-   $("fw-ver").textContent = e ? versionOf(e, state.wantEngine) : "";
++  const name = e ? nameOf(e, state.wantEngine) : state.inst ? state.inst.name : "";
++  document.title = name ? `${name} · ${host}` : host;
++  $("fw-name").textContent = name;
++  $("fw-ver").textContent = e ? versionOf(e, state.wantEngine) : state.inst ? state.inst.version : "";
    updateSource();
-@@ -334,7 +356,7 @@
+   editorChanged();
  }
  // the header's link to the running firmware's own source, at the version that runs (live.js sourceOf); a file from the
  // visitor's computer (M-VAVE's stock firmware, any .fwsc) has none: the link shows so, disabled
@@ -258,11 +271,13 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
  function updateSource() {
    const a = $("fw-src"), e = state.entry, s = e ? sourceNow() : null;
    a.hidden = !e;
-@@ -358,13 +380,14 @@
+@@ -357,14 +384,15 @@
+ 
  function metaLine() {
    const e = state.entry;
-   if (!e) return "";
+-  if (!e) return "";
 -  const eng = state.engine === "mock" ? "test engine (the real one is not here yet)" : state.engine === "native" ? (e.native && e.native.by === "author" ? "native, built by the author" : "native")
++  if (!e) return state.inst ? "Schwung instrument · on the Move" : "";
 +  const eng = state.engine === "move" ? "on the Move" : state.engine === "mock" ? "test engine (the real one is not here yet)" : state.engine === "native" ? (e.native && e.native.by === "author" ? "native, built by the author" : "native")
      : state.engine === "rfm1" ? (localRfm1(e) ? "native, your file" : "native (.rfm1)") : `emulated, ${state.mhz} MHz`;
    return `${e.category} · ${e.tag} · ${e.author} · ${eng}`;
@@ -274,18 +289,18 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    if (siteRfm1(e) && state.wantEngine === "rfm1") {
      const r = e.rfm1;
      return [`${e.name}'s own code, built to WebAssembly by this site from its release (${r.fileName}${r.builtBy ? `, ${r.builtBy}` : ""}), runs natively here as in RemoteFM1 for iOS. The file is this site's (SHA-256 ${r.sha256.slice(0, 12)}..., checked as it loads); its saves are the firmware's under the .rfm1 engine.`,
-@@ -432,7 +455,9 @@
+@@ -432,7 +460,9 @@
  
  // ------------------------------------------------------------------ audio ---
  function makePlayer() {
 -  player = new Player(catalog, {
 +  player = new (ON_MOVE ? MoveHostPlayer : Player)(catalog, {
-+    moved(id) { followMove(id); },                       // (movehost.js: the Move's active firmware changed)
++    moved(id, inst) { followMove(id, inst); },                       // (movehost.js: the Move's active firmware changed)
 +    moveLink(up) { setStatus(up ? "" : "The Move is not answering: reconnecting..."); },
      frame(px, seq) { state.pixels = px; state.frameSeq = seq; lcd.put(px); invalidate(); siteEmit("frame", px, seq); },
      labels(m) { state.labels = m.list || null; applyButtonNames(); invalidate(); },
      leds(levels, green) { state.levels = levels; state.playGreen = green; device.setLeds(levels, green); invalidate(); siteEmit("leds", levels, green); },
-@@ -489,6 +514,7 @@
+@@ -489,6 +519,7 @@
      beforeLoad() { if (rec) rec.beforeLoad(); },
      audioState(s) { if (s !== "running") setTimeout(soundHeldBack, 800); },
      error(msg) {
@@ -293,7 +308,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
        console.warn("worklet:", msg);
        if (/^load:/.test(msg) && state.engine !== "mock") fallback(msg.replace(/^load:\s*/, "The engine could not start: ") + ".");
        else if (/^render:/.test(msg)) toast(`The engine stopped: ${msg}`, "bad");
-@@ -496,7 +522,7 @@
+@@ -496,7 +527,7 @@
    });
    player.setVolume(state.volume);
    if (fm1 && fm1.status.audio) { player.tap(true); player.setMuted(true); }   // (Bluetooth audio already on)
@@ -302,7 +317,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
  }
  let flashTimer = 0, pendingSave = null;
  const lastSaved = new Map();
-@@ -862,7 +888,7 @@
+@@ -862,7 +893,7 @@
  let skinSeq = 0;
  function takeFirmwareSkin(info) {
    const e = state.entry, id = skinIdOf(e), seq = ++skinSeq;
@@ -311,7 +326,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    if (state.fwSkin && state.fwSkin.id === id) return;
    firmwareSkin(info.skin, id).then((s) => {
      if (seq !== skinSeq || state.entry !== e) return;   // (another firmware since)
-@@ -899,8 +925,11 @@
+@@ -899,8 +930,11 @@
    new ResizeObserver(layout).observe($("stage"));
    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener?.("change", layout);
    try {
@@ -325,7 +340,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    } catch (e) {
      toast("The firmware list could not be loaded. Reload the page.", "bad");
      return;
-@@ -915,13 +944,17 @@
+@@ -915,13 +949,17 @@
      if (!catalog.live) console.warn("the Hub's catalog:", catalog.liveError, "- using the deployed snapshot");
    }
    // the hosted managers (web/managers/build.mjs: managers/index.json); none: the Editor button shows only links
@@ -345,7 +360,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    app.installerUrl = catalog.paths.installer;
    $("install-link").href = catalog.paths.installer;
    sheet = new Sheet(app);
-@@ -934,7 +967,7 @@
+@@ -934,7 +972,7 @@
    site = made.site; siteEmit = made.emit;
    window.FM1Site = site;
    window.FM1Device = device;   // (the faceplate view: the e2e tests read its anchors)
@@ -354,7 +369,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
      if (m && typeof m.RemoteFM1 === "function") {          // W4's class: the section is ours (use-fm1.js)
        app.remoteMounted = true;
        if (typeof m.isCandidatePortName === "function") midi.isUnitPort = m.isCandidatePortName;
-@@ -954,6 +987,7 @@
+@@ -954,6 +992,7 @@
    }).catch(() => { /* (web/remote is W4's: the stub stays) */ });
  
    // USE MY OMX-27: its port is the page's while it is in REMOTE mode (not a MIDI keyboard, nothing learned from it)
@@ -362,7 +377,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    omx = new OmxLink({ controls, site, prefs, save: savePrefs, toast, mapAct,
      onActive: () => { midi.bind(); if (sheet) sheet.render(); } });
    midi.skipPort = (i) => omx.owns(i);
-@@ -967,11 +1001,12 @@
+@@ -967,11 +1006,12 @@
      onActive: () => { if (sheet) sheet.render(); } });
    mountMove(sheet.moveSlot, move);
    window.FM1Move = move;
@@ -378,7 +393,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
      rec = new RecUI({
        getPlayer: () => player,
        ensureRunning: async () => state.running || start(),
-@@ -985,6 +1020,7 @@
+@@ -985,6 +1025,7 @@
    }
  
    // a Fantasy CFW's RemoteFM1 folder: the files changed (picked, added, back to the page) -> the cart's fs_changed
@@ -386,7 +401,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    folderUi = new FolderUI({ folder, cart: fantasyNow, toast, render: () => { if (sheet) sheet.render(); } });
    folder.on((kind) => { if (kind === "changed" && player) player.fsChanged(); folderUi.update(); if (sheet) sheet.render(); });
    addEventListener("focus", () => { if (player && fantasyNow() && folder.state === "ready") player.fsChanged(); });
-@@ -994,6 +1030,7 @@
+@@ -994,11 +1035,12 @@
    ainUi = new AinUI({ getPlayer: () => player, ensureRunning: async () => state.running || start(), cart: ainNow, toast,
      render: () => { if (sheet) sheet.render(); } });
    window.FM1Ain = ainUi;
@@ -394,7 +409,13 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
  
    // input
    new Keyboard({
-@@ -1027,7 +1064,7 @@
+     controls,
+-    enabled: (e) => { if (sheet.isOpen && sheet.el.contains(e.target)) return false; if (!state.running) start(); return true; },
++    enabled: (e) => { if (state.inst || (sheet.isOpen && sheet.el.contains(e.target))) return false; if (!state.running) start(); return true; },
+     onLcdView: () => app.set("view", state.view === "screen" ? "device" : "screen"),
+     onActivity: activity,
+   });
+@@ -1027,7 +1069,7 @@
      e.stopImmediatePropagation(); e.preventDefault();
    }, true);
    // MIDI on by itself where it was on before and the browser already allows it (no prompt)
@@ -403,7 +424,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
    addEventListener("keydown", (e) => {
      if (e.key !== "Escape" || !sheet.isOpen) return;
      e.stopImmediatePropagation(); e.preventDefault();
-@@ -1035,8 +1072,8 @@
+@@ -1035,8 +1077,8 @@
    }, true);
  
    // a file dropped anywhere on the page: an .rfm1 or a .fwsc, opened as from the browser's "Open a file..."
@@ -414,7 +435,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
      const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
      if (!f) return;
      ev.preventDefault();
-@@ -1046,14 +1083,17 @@
+@@ -1046,14 +1088,17 @@
    });
  
    // the visitor's .rfm1 files, kept in this browser
@@ -469,6 +490,24 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
  
  // ---- icons: FM1VST Look::icon, 16 x 16 boxes
  const ICON = {
+@@ -125,14 +126,14 @@
+ 
+   // ================================================================ main ===
+   mainPage() {
+-    const a = this.app, st = a.state, e = st.entry;
++    const a = this.app, st = a.state, e = st.entry, inst = st.inst;   // (inst: a Schwung instrument plays on the Move: no panel)
+     const out = [];
+     // FIRMWARE
+-    out.push(heading("Firmware"));
++    out.push(heading(inst ? "Instrument" : "Firmware"));
+     out.push(h("button", { class: "fw-card", onclick: () => this.show("firmware") },
+       h("span", { class: "led" }),
+       h("span", { class: "fw-text" },
+-        h("span", { class: "fw-top" }, h("b", {}, e ? nameOf(e, st.wantEngine) : "No firmware"), h("span", { class: "muted" }, e ? a.versionOf(e, st.wantEngine) : ""), fantasyCfw(e) ? fantasyTag() : null, usesAin(e) ? ainTag(e) : null),
++        h("span", { class: "fw-top" }, h("b", {}, e ? nameOf(e, st.wantEngine) : inst ? inst.name : "No firmware"), h("span", { class: "muted" }, e ? a.versionOf(e, st.wantEngine) : inst ? inst.version : ""), fantasyCfw(e) ? fantasyTag() : null, usesAin(e) ? ainTag(e) : null),
+         h("span", { class: "fw-meta" + (st.engineState === "mock" ? " warn" : "") }, a.metaLine())),
+       h("span", { class: "chev", html: icon("right") })));
+     // a Fantasy CFW's RemoteFM1 folder (js/folder-ui.js)
 @@ -140,6 +141,8 @@
      // a cart's live audio input (js/ain-ui.js)
      if (a.ainSection) out.push(...a.ainSection());
@@ -478,7 +517,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
      // SAVES
      out.push(heading("Saves"));
      out.push(...this.savesSection());
-@@ -147,6 +150,7 @@
+@@ -147,14 +150,17 @@
      // USE MY FM-1 (W4)
      out.push(heading("Use my FM-1"));
      out.push(this.remoteSection());
@@ -486,15 +525,18 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
  
      // USE MY OMX-27 (js/omx-link.js)
      if (this.omxSlot.childNodes.length) { out.push(heading("Use my OMX-27")); out.push(this.omxSlot); }
-@@ -155,6 +159,7 @@
+     // USE MY ABLETON MOVE (js/move-link.js)
+     if (this.moveSlot.childNodes.length) { out.push(heading("Use my Ableton Move")); out.push(this.moveSlot); }
  
-     // PLAYING
+-    // PLAYING
++    // PLAYING (the panel's: none for an instrument)
++    if (!inst) {
      out.push(heading("Playing"));
 +    if (!ON_MOVE) {
      {
        const pct = Math.round(st.volume * 100), val = h("span", { class: "vol-val" }, `${pct}%`);
        const range = h("input", { type: "range", class: "vol", min: "0", max: "100", step: "1", value: String(pct), "aria-label": "Page volume",
-@@ -185,15 +190,18 @@
+@@ -185,15 +191,19 @@
      out.push(row("MIDI notes play keys", null, toggle(st.notesPlayKeys, (v) => a.set("notesPlayKeys", v))));
      out.push(row("...and reach the firmware's MIDI in", null, toggle(st.reachFirmware, (v) => a.set("reachFirmware", v))));
      out.push(...this.midiMapRows());
@@ -502,6 +544,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
      out.push(row("Firmware's button names", "the running firmware's own names on the buttons (the printed ones small beside them)", toggle(st.fwNames, (v) => a.set("fwNames", v))));
      out.push(row("Show computer-key hints", "the keyboard letters on the panel's keys and buttons", toggle(st.keyHints, (v) => a.set("keyHints", v))));
      out.push(h("p", { class: "note" }, "Keys: A S D F G H J K L ; ' ] white, W E T Y U O P black, 1 2 3 4 5 and F1-F4 the left block. Buttons: F5-F10 or C V B N M , and 7 8 9 0 - =. Z X octave. Page Up/Down pick a knob, arrows turn it. ` the screen view."));
++    }
  
      // RECORDING (js/rec-ui.js: the header's record button, Shift+R)
 +    if (!ON_MOVE) {
@@ -513,17 +556,26 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
  
      // LOOK
      // the app's five presets, then My theme: its five colours (theme.js derives the rest so it stays legible)
-@@ -244,7 +252,8 @@
+@@ -238,13 +248,17 @@
+     }
+ 
+     // VIEW
++    if (!inst) {
+     out.push(heading("View"));
+     out.push(row("Show", null, segmented(["Device", "Screen"], st.view === "screen" ? 1 : 0, (i) => a.set("view", i ? "screen" : "device"))));
+     out.push(row("Screen protector", "the FM-1's film over the display: drag its red tab across the screen to peel it off (wide layouts)", toggle(st.screenProtector, (v) => a.set("screenProtector", v))));
++    }
  
      // ENGINE
      out.push(heading("Engine"));
 -    if (e) {
-+    if (e && ON_MOVE) out.push(row("Runs on", "the Ableton Move itself: the sound comes out of the Move, this page is its panel", h("span", { class: "muted small" }, "Ableton Move")));
++    if (inst) out.push(row("Runs on", "the Ableton Move itself: the sound comes out of the Move", h("span", { class: "muted small" }, "Ableton Move")));
++    else if (e && ON_MOVE) out.push(row("Runs on", "the Ableton Move itself: the sound comes out of the Move, this page is its panel", h("span", { class: "muted small" }, "Ableton Move")));
 +    else if (e) {
        const both = e.engines.length > 1;
        const shown = st.engine === "mock" ? st.wantEngine : st.engine;
        if (localRfm1(e)) {
-@@ -291,7 +300,9 @@
+@@ -291,7 +305,9 @@
          h("span", { class: "fw-meta" }, e ? `${e.author}${e.license ? " · " + e.license : ""}` : "")),
        h("span", { class: "chev", html: icon("right") })));
      if (e) out.push(this.sourceLines(true));
@@ -534,7 +586,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
        h("a", { href: "native/" }, "Firmware authors: publish a native build"), " · ",
        link("https://github.com/Quixotic7/RemoteFM1", "RemoteFM1 (this site) on GitHub")));
      return out;
-@@ -412,7 +423,16 @@
+@@ -412,7 +428,16 @@
    }
  
    // ============================================================ firmware ===
@@ -551,7 +603,7 @@ site is exactly RemoteFM1's: the patch can go upstream as it is (README.md, "The
      const a = this.app, cat = a.catalog;
      const lib = a.library || [];
      // the catalog's native firmwares as tiles (js/fw-browser.js; kept across renders, so its thumbnails stay drawn)
-@@ -553,8 +573,9 @@
+@@ -553,8 +578,9 @@
      out.push(heading("Credits and notices"));
      out.push(h("ul", { class: "credit-list" },
        h("li", {}, "The faceplate and the look: ", link("https://github.com/Quixotic7/RemoteFM1IOS", "RemoteFM1 for iOS"), "'s design; the panel's input after ", link(cat.credits.fm1vst.source, "FM1VST"), " (GPL-3.0) and ChoralRoot FM-1's emulator."),

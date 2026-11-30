@@ -1,0 +1,23 @@
+{
+ "id": "testmark",
+ "name": "<b>Mark</b><img src=x onerror=__mark=1>",
+ "abbrev": "MK",
+ "version": "<i>9</i>&amp;\"",
+ "description": "<script>__mark=2</script>",
+ "dsp": "dsp.so",
+ "api_version": 2,
+ "capabilities": {
+  "component_type": "sound_generator",
+  "ui_hierarchy": {
+   "levels": {
+    "root": {
+     "name": "Main",
+     "knobs": ["level"],
+     "params": [
+      { "key": "level", "name": "Level", "type": "float", "min": 0, "max": 1, "default": 0.5 }
+     ]
+    }
+   }
+  }
+ }
+}
