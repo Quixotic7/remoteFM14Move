@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include "storage.h"
 #include "fx.h"
+#include "inst.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -944,6 +945,8 @@ static void state_import(st_job_t *j)
     j->ok = 0;
     if (!img)
         snprintf(j->err, sizeof j->err, "the file holds no flash image");
+    else if (inst_img_is(img, n))
+        snprintf(j->err, sizeof j->err, "the file is an instrument's sound, not a firmware's memory");
     else if (j->total && n != j->total)
         snprintf(j->err, sizeof j->err, "its flash image is %zu bytes, the firmware's flash %llu", n,
                  (unsigned long long)j->total);
@@ -1053,8 +1056,158 @@ static void project_import(st_job_t *j)
     free(raw);
 }
 
+/* (instruments) a firmware never gets an instrument's bytes, whatever the file is called or whoever wrote it: gone
+ * (as if there were none), said in the log; the file is left */
+static void not_inst(st_job_t *j, size_t *n)
+{
+    if (!j->data || !inst_img_is(j->data, *n))
+        return;
+    fprintf(stderr, "storage: %s: an instrument's sound where a firmware's memory should be: not used\n", j->id);
+    free(j->data);
+    j->data = NULL, j->len = 0, *n = 0;
+    ms_free(j->snap);
+    j->snap = NULL;
+}
+/* the instrument of this job, with j->data (NULL: as it starts) restored: j->ptr, or NULL with err (1: the stored sound
+ * is why, so it is never written over) */
+static int inst_make(st_job_t *j)
+{
+    int bad = 0;
+    j->ptr = inst_open(j->imod, j->data, j->data ? j->len : 0, j->cpu_mask, &bad, j->err, sizeof j->err);
+    return bad;
+}
+/* 1 done here: an instrument's job, beside the firmware's below */
+static int run_inst(st_job_t *j)
+{
+    char p[ST_PATH];
+    size_t n = 0;
+    switch (j->kind) {
+    case J_FW_OPEN:
+        j->data = j->aux_path[0] ? st_read(j->aux_path, &n) : NULL;
+        j->len = (uint32_t)n, j->ok = 0;
+        if (inst_make(j) && j->aux_path[0]) {            /* (loaded by hand: fresh, the sound it did not take kept aside) */
+            char q[ST_PATH];
+            fprintf(stderr, "storage: %s: %s: kept as flash-kept.bin, it starts fresh\n", j->id, j->err);
+            st_path(q, sizeof q, "states/%s/flash-kept.bin", j->id);
+            if (rename(j->aux_path, q) != 0) {           /* (it cannot be kept: not loaded, so not written over) */
+                fprintf(stderr, "storage: %s: %s\n", q, strerror(errno));
+                return 1;
+            }
+            free(j->data);
+            j->data = NULL, j->len = 0, j->err[0] = 0;
+            inst_make(j);
+            j->ok = 2;
+        }
+        return 1;
+    case J_STATE_LOAD:
+        if (j->act == STA_LOAD) {
+            st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
+            j->data = st_read(p, &n);
+            j->len = (uint32_t)n;
+        }
+        if (!j->data && j->act != STA_NEW)
+            snprintf(j->err, sizeof j->err, "no state %d for %s", j->index + 1, j->id);
+        else
+            inst_make(j);
+        return 1;
+    case J_STATE_PASTE:
+        j->ok = 0;
+        if (g_sbuf && !strcmp(g_sbuf_id, j->id) && inst_img_is(g_sbuf, g_sbuf_n)) {
+            if (j->index > 0) {
+                char *js, *jm;
+                st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
+                image_json(j->text, g_sbuf, g_sbuf_n, NULL, 0, &js, &jm);
+                j->ok = image_write(p, g_sbuf, g_sbuf_n, NULL, 0, js, jm) == 0;
+                free(js), free(jm);
+                if (!j->ok)
+                    snprintf(j->err, sizeof j->err, "cannot write %s", p);
+            } else if ((j->data = malloc(g_sbuf_n))) {   /* (into the project: loaded only) */
+                memcpy(j->data, g_sbuf, g_sbuf_n);
+                j->len = g_sbuf_n;
+                inst_make(j);
+                j->ok = j->ptr != NULL;
+            }
+        }
+        j->used = st_states_used(j->id);
+        return 1;
+    case J_STATE_IMPORT: {
+        char why[160], from[ST_PATH + 16], to[ST_PATH + 8], *t;
+        int kind;
+        j->ok = 0;
+        snprintf(from, sizeof from, "%s/s.bin", j->path);
+        j->data = st_read(from, &n);
+        j->len = (uint32_t)n;
+        t = j->data ? inst_img_text(j->data, n, j->id, &kind, why, sizeof why) : NULL;
+        if (!j->data)
+            snprintf(j->err, sizeof j->err, "the file holds no sound");
+        else if (!t)
+            snprintf(j->err, sizeof j->err, "%s", why);
+        else if (j->index == 0) {
+            if (j->value)
+                inst_make(j);
+            j->ok = !j->value || j->ptr != NULL;
+        } else {                                         /* (checked whole before the one there goes) */
+            st_path(p, sizeof p, "states/%s", j->id);
+            st_mkdirs(p);
+            st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
+            unlink_copy(p);
+            pm_json_path(to, sizeof to, p);
+            move_in(j->path, "s.json", to);
+            j->ok = move_in(j->path, "s.bin", p) == 1;
+            if (!j->ok) {
+                unlink_copy(p);
+                snprintf(j->err, sizeof j->err, "cannot write state %d", j->index + 1);
+            }
+        }
+        free(t);
+        j->used = st_states_used(j->id);
+        return 1;
+    }
+    case J_PFW_OPEN: {
+        char jp[ST_PATH + 8], id[RFM_MOVE_FW_ID_MAX];
+        j->ok = 0, j->match = -1;
+        pm_json_path(jp, sizeof jp, j->aux_path);        /* the project's copy, when its json names this instrument */
+        if (pm_json_id(jp, id, sizeof id) == 0 && !strcmp(id, j->id) && (j->data = st_read(j->aux_path, &n))) {
+            j->len = (uint32_t)n;
+            j->ok = 2;                                   /* (not read, or not taken: the slot fails, the file stays) */
+        }
+        inst_make(j);
+        return 1;
+    }
+    case J_INST_CLOSE: {
+        const char *to[3] = { j->path, j->aux_path, j->path2 };
+        uint8_t *img = NULL;
+        char *js, *jm;
+        const int want = j->path[0] || j->aux_path[0] || j->path2[0];
+        const long len = inst_close(j->ptr, want ? &img : NULL);
+        int k;
+        if (len > 0) {                                   /* (none, or too long: what is stored stays) */
+            image_json(j->text, img, (uint32_t)len, NULL, 0, &js, &jm);
+            for (k = 0; k < 3; k++)
+                if (to[k][0] && image_write(to[k], img, (uint32_t)len, NULL, 0, js, jm) != 0)
+                    fprintf(stderr, "storage: cannot write %s: %s\n", to[k], strerror(errno));
+            free(js), free(jm);
+        }
+        free(img);
+        st_job_free(j);
+        return 2;                                        /* (no result) */
+    }
+    default:
+        return 0;
+    }
+}
+
 static void run_job(st_job_t *j)
 {
+    if (j->imod || j->kind == J_INST_CLOSE) {
+        const int r = run_inst(j);
+        if (r == 2)
+            return;
+        if (r) {
+            post_result(j);
+            return;
+        }
+    }
     switch (j->kind) {
     case J_WRITE: {
         const char *to[3] = { j->path, j->aux_path, j->path2 };
@@ -1091,6 +1244,7 @@ static void run_job(st_job_t *j)
             fw_obj_close(obj);
         }
         j->data = j->aux_path[0] ? st_read(j->aux_path, &n) : NULL;
+        not_inst(j, &n);
         j->len = (uint32_t)n;
         break;
     }
@@ -1144,6 +1298,7 @@ static void run_job(st_job_t *j)
         if (j->act == STA_LOAD) {
             st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
             j->data = st_read(p, &n);
+            not_inst(j, &n);
             j->len = (uint32_t)n;
             if (j->data && j->obj)   /* (its working memory, for this very module and image) */
                 j->snap = mem_read(p, ((fw_obj_t *)j->obj)->vt->sha256, j->data, j->len, j->memwhy, sizeof j->memwhy);
@@ -1198,7 +1353,7 @@ static void run_job(st_job_t *j)
     case J_STATE_PASTE: {
         char p[ST_PATH];
         j->ok = 0;
-        if (g_sbuf && !strcmp(g_sbuf_id, j->id)) {
+        if (g_sbuf && !strcmp(g_sbuf_id, j->id) && !inst_img_is(g_sbuf, g_sbuf_n)) {
             char *js, *jm;
             int w = 0;
             st_path(p, sizeof p, "states/%s/state-%02d.bin", j->id, j->index);
@@ -1253,6 +1408,9 @@ static void run_job(st_job_t *j)
                 j->snap = mem_read(j->aux_path, sha, j->data, (uint32_t)n, j->memwhy, sizeof j->memwhy);
             } else if (j->path2[0] && (j->data = st_read(j->path2, &n)))   /* (else its last memory anywhere) */
                 j->ok = 1;
+            not_inst(j, &n);
+            if (!j->data)
+                j->ok = 0;
             j->len = (uint32_t)n;   /* (rfm1cs 0.14.0: no state is active, none is matched) */
         }
         break;

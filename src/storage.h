@@ -113,6 +113,13 @@ enum {
                            * there, then its blob through the store (R_PROJECT_STORED); back with err on a failure */
     J_PROJECT_INFO,       /* index: that stored project's blob read (as the store reads it): back with data/len (none:
                            * nothing there), value -1 the file unreadable, -2 a newer project file than this host reads */
+    /* (instruments, inst.h) with imod set J_FW_OPEN, J_STATE_LOAD, J_STATE_PASTE, J_STATE_IMPORT and J_PFW_OPEN make
+     * an instrument instead (ptr: an inst_t), its data an image of its own (inst_img_*), no obj, no snap. A firmware
+     * is never given an image that is an instrument's, nor the other way round: the bytes themselves say which. A
+     * stored sound that is not read or not taken: ptr NULL with err, the file left as it is; J_FW_OPEN (by hand)
+     * moves its flash.bin to flash-kept.bin and starts fresh (ok 2) */
+    J_INST_CLOSE,         /* ptr: an inst_t the engine gave up: its last sound (locks let go) written to path, aux_path
+                           * and path2 where set, text the .json beside each; then destroyed (no result) */
     J_PROJECT_IMPORT,     /* index, path (a folder: p.rfmmove, p.fx.json, p.fwK.bin / .json / .mem): the project
                            * there replaced (the old one gone first, the blob last, through the store); back with err */
 };
@@ -129,6 +136,8 @@ typedef struct st_job {
     void *obj;                        /* J_STATE_LOAD: the running instance's fw_obj_t (a reference, given up by the job) */
     void *ptr;                        /* J_FW_OPEN, J_STATE_LOAD: back with the instance made (fw_inst_t; NULL with
                                        * err); J_FW_FREE's; R_*: the cat_t */
+    void *imod;                       /* (inst.h) the instrument's module (inst_mod_t): this job is an instrument's */
+    unsigned cpu_mask;                /* .. the cores its own threads may use */
     void *snap;                       /* a working memory (memsnap.h ms_snap_t: the job holds a reference) */
     char memwhy[96];                  /* (a state or copy loaded without its working memory: why, "" none) */
     uint64_t total;
