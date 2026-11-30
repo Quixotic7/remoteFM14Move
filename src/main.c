@@ -27,6 +27,7 @@
  *     --fx-budget   an FX module's CPU budget, permille of a core (default 200); past it the module is refused
  *     --test-api    (tests) POST /api/test/midi: sequencer MIDI from outside
  *     --fx-probe KIND DIR SO   (internal) load one FX module in this child process and exit 0 (fx.c's crash probe)
+ *     --inst-probe DIR SO      (internal) the same for an instrument, its findings to descriptor 3 (inst.c's probe)
  *     --threads 0   every slot rendered on the engine's thread (default 1: a render thread per slot, README "Threads")
  *     --no-cpu2     no core-1 thread for the firmwares with cpu2 (they run their core-1 jobs themselves)
  *     --no-rt-threads   the engine's, the slots' and core 1's threads at normal priority (default: bin/heal asked for
@@ -78,6 +79,7 @@
 #endif
 #include "fx.h"
 #include "https.h"
+#include "inst.h"
 #include "mdns.h"
 #include "midiout.h"
 #include "mr_core.h"
@@ -112,6 +114,9 @@ int main(int argc, char **argv)
     ann_cfg_t ann;
     if (argc == 5 && !strcmp(argv[1], "--fx-probe"))   /* (fx.c: a module loaded here first, in a child) */
         return fx_probe_main(atoi(argv[2]), argv[3], argv[4]);
+    if (argc == 4 && !strcmp(argv[1], "--inst-probe"))   /* (inst.c: an instrument, the same; nothing else of the host
+                                                          * starts: no hardware, no port, no data folder) */
+        return inst_probe_main(argv[2], argv[3]);
     memset(&ann, 0, sizeof ann);
 #ifdef RFM14_PLAT_SIM
     ann.mode = -1;   /* (the simulator: no Schwung) */
