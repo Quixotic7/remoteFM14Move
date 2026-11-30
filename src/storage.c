@@ -206,7 +206,7 @@ static int install_dir(const char *dir, int dev)
         if (!(json = (char *)st_read(from, &len)))
             continue;
         man = mj_find(json, "manifest");
-        if (!man || mj_string(man, "id", id, sizeof id) || mj_string(man, "version", ver, sizeof ver)) {
+        if (!man || mj_string(man, "id", id, sizeof id) || inst_id(id) || mj_string(man, "version", ver, sizeof ver)) {
             free(json);
             continue;
         }
@@ -318,7 +318,7 @@ int st_fw_scan(st_fw_t *out, int max)
         if (!(json = (char *)st_read(f->json, &len)))
             continue;
         man = mj_find(json, "manifest");
-        if (man && !mj_string(man, "id", f->id, sizeof f->id) && !mj_string(man, "version", f->version, sizeof f->version)) {
+        if (man && !mj_string(man, "id", f->id, sizeof f->id) && !inst_id(f->id) && !mj_string(man, "version", f->version, sizeof f->version)) {
             mj_string(man, "name", f->name, sizeof f->name);
             mj_string(man, "license", f->license, sizeof f->license);
             mj_string(man, "source_url", f->source_url, sizeof f->source_url);

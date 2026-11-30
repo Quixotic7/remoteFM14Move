@@ -2,6 +2,7 @@
 /* The firmware catalog and its downloads: see catalog.h. */
 #define _GNU_SOURCE
 #include "catalog.h"
+#include "inst.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -138,7 +139,8 @@ static int parse_entry(const char *o, cat_ent_t *e)
     size_t cap = 0, n = 0;
     memset(e, 0, sizeof *e);
     e->cat = 255;
-    if (mj_string(o, "id", e->id, sizeof e->id) || !e->id[0] || strlen(e->id) >= RFM_MOVE_FW_ID_MAX - 1 ||
+    if (mj_string(o, "id", e->id, sizeof e->id) || !e->id[0] || inst_id(e->id) ||   /* (inst.h: never a firmware's) */
+         strlen(e->id) >= RFM_MOVE_FW_ID_MAX - 1 ||
         mj_string(o, "version", e->version, sizeof e->version) || !e->version[0])
         return -1;
     if (mj_string(o, "name", e->name, sizeof e->name) || !e->name[0])
@@ -305,7 +307,7 @@ static void sweep(const char *keep)
                 }
                 m = x;
             }
-            if (!mj_string(man, "id", m[n].id, sizeof m[n].id) && !mj_string(man, "version", m[n].version,
+            if (!mj_string(man, "id", m[n].id, sizeof m[n].id) && !inst_id(m[n].id) && !mj_string(man, "version", m[n].version,
                                                                              sizeof m[n].version)) {
                 snprintf(m[n].base, sizeof m[n].base, "%.*s", (int)(strlen(de->d_name) - 5), de->d_name);
                 n++;
