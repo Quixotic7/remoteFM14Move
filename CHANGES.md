@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**The Mixer's meters no longer jump as the volume knob goes down (2026-11-29, found by looper_e2e).** The knob's gain was
+taken out of a peak when the meters were drawn, up to 40 ms after that peak: an older, louder peak over a newer, lower
+gain read up to 11 dB too high. It is taken out block by block now (`mt_peak`). looper_e2e follows the highest reading
+(`mt_hi`, every 40 ms): it saw -26 dB go to -15 before, and stay at -26 now.
+
 **Found by the QA on the owner's Move (2026-11-29, docs/DEVICE-QA-2026-11-29.md; rfm1cs 84d6f9c).** A slow firmware's
 start no longer cuts the sound: Tonitor's own start-up code takes about 0.8 s there, and it ran on the engine's thread
 (262 late blocks; EVILGENIUS 7, ChoralRoot 2). It runs on a thread of its own now (README "Threads"); the other slots,

@@ -169,9 +169,12 @@ d0=$(field mt_draws); top; h1=$hi; o1=$oth
 [ "$h1" -gt -400 ] && [ "$o1" = -400 ] && [ "$(field mt_draws)" -gt "$d0" ] \
     && ok "the loop plays: the Loops meter moves ($h1), the other four silent" || bad "the meters: loops $h1 others $o1 draws $d0 -> $(field mt_draws)"
 shot; cp "$SIM/mr-screen.pbm" build/test-out/loop_meters.pbm
+sleep 1.2; e1=$(field mt_hi)                                   # (every reading since the Mixer opened, 25 a second)
 g0=$(field master); k=0
-while [ $k -lt 12 ]; do cmd "cc 79 124"; k=$((k + 1)); done    # (the volume knob down)
-sleep 0.5; g1=$(field master); top; dd=$((hi - h1))
+while [ $k -lt 8 ]; do cmd "cc 79 124"; k=$((k + 1)); done     # (the volume knob down, not to 0: silent there)
+sleep 1.2; g1=$(field master); e2=$(field mt_hi); top; dd=$((hi - h1))
+[ "$e1" -gt -400 ] && [ $((e2 - e1)) -le 15 ] \
+    && ok "while it turns down: no reading jumps up (the highest $e1 before, $e2 after)" || bad "the meter jumps up as the volume goes down: $e1 -> $e2"
 [ "${g0:-0}" != "${g1:-0}" ] && [ "${dd#-}" -le 15 ] \
     && ok "the volume knob ($g0 -> $g1): the meter stays ($h1, $hi)" || bad "the meter and the volume knob: $g0 -> $g1, $h1 -> $hi"
 cmd "cc 40 127"; sleep 0.4; hit 95; cmd "cc 40 0"              # (Track 4 held + pad 4: the Looper again)
