@@ -247,6 +247,8 @@ static char g_index_err[300];
 static int g_log_cap, g_rotating;
 static uint32_t g_test_boot_ms;              /* tests: a slow firmware start, as on the Move (RFM14_TEST_BOOT_MS) */
 static int g_no_preroll;                     /* tests: the start without the ring filled first (RFM14_NO_PREROLL) */
+static int g_no_boot_thread;                 /* tests: a start on the engine's thread (RFM14_NO_BOOT_THREAD) */
+static int g_booting;                        /* a firmware is starting on the boot thread: do_deferred waits */
 static int g_nest;                           /* (inside render_block or one of the core's actions: slot_snap copies
                                              * without rendering ahead) */
 
@@ -651,6 +653,8 @@ static void sock_close(void)
 /* ------------------------------------------------------------------ the session's events --- */
 static void slot_midi(int s, const uint8_t *b, int n, uint32_t frame)
 {
+    if (!SL[s].on)   /* (empty, or its firmware starting on the boot thread) */
+        return;
     fw_midi(&SL[s].fw, b, n, SL[s].fw.frames_done + frame);
     if (n == 3 && (b[0] & 0xF0) == 0x90 && b[2])
         SL[s].notes++;
@@ -1989,16 +1993,126 @@ static void active_changed(void)
     view_info();
 }
 
-/* Before a firmware starts on the engine's thread (its code: _initialize, rfm1_init, a few ms on the Move; the slot's
- * old firmware saved and shut down), the ring is filled well past the lead, so the audio thread has ~80 ms of the
- * other slots' sound meanwhile: no late block. (The slow parts, the object's dlopen and the instance's memory, are made
- * on the storage thread: J_FW_OPEN.) */
+/* Before a firmware starts (the slot's old one saved and shut down, a snapshot put back: here, on the engine's thread;
+ * its own code, _initialize and rfm1_init: the boot thread, below) the ring is filled well past the lead, so the audio
+ * thread has ~80 ms of the other slots' sound meanwhile: no late block. (The object's dlopen and the instance's memory
+ * are made on the storage thread: J_FW_OPEN.) */
 static void preroll(void)
 {
     if (g_no_preroll)
         return;
     while (g_run && mr_ring_count(&g_ring) + FW_BLOCK <= PREROLL_FRAMES)
         render_block(now_ms());
+}
+
+/* The boot thread (README "Threads"; the owner's Move, 2026-11-29: Tonitor's rfm1_init takes ~0.8 s, far past the
+ * ring's 80 ms): a firmware's own start-up code (fw_create_from, fw_boot) runs on rfm1-boot, an ordinary thread, while
+ * the engine's renders the other slots, the kit and the loops, the ring kept as full as before a start. The slot is
+ * empty (on 0) meanwhile, so nothing else reads its fw_t, and do_deferred waits (g_booting). Made once, at the start:
+ * a thread's stack is locked memory, not the engine's time.
+ * On the engine's thread as before: --threads 0, no boot thread, and an object from before the threads whose lock a
+ * block may wait for (fwrt.c: the one lock of all, or its own when the same object plays in another slot). */
+static uint64_t now_ns(void);
+static void fu_wait(uint32_t *a, uint32_t v);
+static void fu_wake(uint32_t *a);
+static void thread_setup(const char *name, int core, int prio);
+static struct {
+    pthread_t thr;
+    int started;
+    uint32_t go, done, quit;       /* (futex words: go moves per call handed over, done follows it) */
+    fw_t *fw;
+    fw_inst_t *pre;                /* fw_create_from's (NULL: fw_boot, with the flash) */
+    const uint8_t *flash;
+    uint32_t n;
+    int rc;
+} g_bt;
+
+static void *boot_main(void *arg)
+{
+    uint32_t seen = 0;
+    (void)arg;
+    thread_setup("rfm1-boot", -1, 0);
+    for (;;) {
+        uint32_t g;
+        while ((g = __atomic_load_n(&g_bt.go, __ATOMIC_ACQUIRE)) == seen && !__atomic_load_n(&g_bt.quit, __ATOMIC_ACQUIRE))
+            fu_wait(&g_bt.go, seen);
+        if (g == seen)
+            break;   /* (quit) */
+        seen = g;
+        if (g_bt.pre && g_test_boot_ms)
+            usleep(g_test_boot_ms * 1000u);
+        g_bt.rc = g_bt.pre ? fw_create_from(g_bt.fw, g_bt.pre) : fw_boot(g_bt.fw, g_bt.flash, g_bt.n);
+        __atomic_store_n(&g_bt.done, seen, __ATOMIC_RELEASE);
+    }
+    return NULL;
+}
+
+static void boot_start(void)
+{
+    pthread_attr_t at;
+    struct sched_param sp;
+    if (C.serial || g_no_boot_thread)
+        return;
+    memset(&sp, 0, sizeof sp);
+    pthread_attr_init(&at);   /* (an ordinary thread: never before the engine's, the slots' or the audio's) */
+    pthread_attr_setinheritsched(&at, PTHREAD_EXPLICIT_SCHED);
+    pthread_attr_setschedpolicy(&at, SCHED_OTHER);
+    pthread_attr_setschedparam(&at, &sp);
+    if (pthread_create(&g_bt.thr, &at, boot_main, NULL) == 0)
+        g_bt.started = 1;
+    else
+        fprintf(stderr, "engine: no boot thread: firmwares start on the engine's thread\n");
+    pthread_attr_destroy(&at);
+}
+
+static void boot_stop(void)
+{
+    if (!g_bt.started)
+        return;
+    __atomic_store_n(&g_bt.quit, 1, __ATOMIC_RELEASE);
+    fu_wake(&g_bt.go);
+    pthread_join(g_bt.thr, NULL);
+    g_bt.started = 0;
+}
+
+/* may this object start on the boot thread while the slots play? */
+static int boot_apart(const fw_obj_t *o)
+{
+    int s;
+    if (!g_bt.started)
+        return 0;
+    if (o->mt)
+        return 1;
+    if (!o->lg)
+        return 0;
+    for (s = 0; s < NSLOT; s++)
+        if (SL[s].on && SL[s].fw.obj && SL[s].fw.obj->lg == o->lg)
+            return 0;
+    return 1;
+}
+
+/* fw_create_from (pre) or fw_boot (pre NULL), apart or here; its result */
+static int boot_call(int apart, fw_t *fw, fw_inst_t *pre, const uint8_t *flash, uint32_t n)
+{
+    uint32_t g;
+    if (!apart) {
+        if (pre && g_test_boot_ms)
+            usleep(g_test_boot_ms * 1000u);
+        return pre ? fw_create_from(fw, pre) : fw_boot(fw, flash, n);
+    }
+    g_bt.fw = fw, g_bt.pre = pre, g_bt.flash = flash, g_bt.n = n;
+    g = g_bt.go + 1;
+    g_booting = 1;
+    __atomic_store_n(&g_bt.go, g, __ATOMIC_RELEASE);
+    fu_wake(&g_bt.go);
+    while (__atomic_load_n(&g_bt.done, __ATOMIC_ACQUIRE) != g) {
+        if (g_run && mr_ring_count(&g_ring) + FW_BLOCK <= PREROLL_FRAMES)
+            render_block(now_ms());
+        else
+            usleep(300);
+    }
+    g_booting = 0;
+    return g_bt.rc;
 }
 
 /* a firmware into slot s (an instance fw_instantiate made from its object, a saved flash or none; snap: its working
@@ -2008,13 +2122,14 @@ static int slot_boot(int s, fw_inst_t *pre, const uint8_t *flash, uint32_t n, co
 {
     slot_t *sl = &SL[s];
     char so[ST_PATH];
-    int rc, restored = 0;
+    int rc, restored = 0, apart;
+    uint64_t t_boot;
     snprintf(so, sizeof so, "%s", pre->obj->path);
     preroll();
-    if (g_test_boot_ms)
-        usleep(g_test_boot_ms * 1000u);
     slot_unload(s, 1);
-    rc = fw_create_from(&sl->fw, pre);
+    apart = boot_apart(pre->obj);
+    t_boot = now_ns();
+    rc = boot_call(apart, &sl->fw, pre, NULL, 0);
     if (rc != 0) {
         fprintf(stderr, "engine: slot %d: %s\n", s + 1, sl->fw.err);
         fw_destroy(&sl->fw);
@@ -2062,7 +2177,7 @@ static int slot_boot(int s, fw_inst_t *pre, const uint8_t *flash, uint32_t n, co
         } else
             fprintf(stderr, "engine: slot %d: %s: booted from its flash instead\n", s + 1, sl->fw.err);
     }
-    if (!restored && fw_boot(&sl->fw, flash, n) != 0) {
+    if (!restored && boot_call(apart, &sl->fw, NULL, flash, n) != 0) {
         fprintf(stderr, "engine: slot %d: boot: %s\n", s + 1, sl->fw.err);
         if (g_raw_fw == &sl->fw)
             g_raw_fw = NULL;
@@ -2097,6 +2212,10 @@ static int slot_boot(int s, fw_inst_t *pre, const uint8_t *flash, uint32_t n, co
     fprintf(stderr, "engine: slot %d: %s %s (%s)\n", s + 1, sl->fw.name, sl->fw.version,
             restored == 2 ? "its saved working memory; the Move stopped: Stop sent" : restored
             ? "its saved working memory" : flash && n ? "its saved flash" : "a fresh flash");
+    t_boot = (now_ns() - t_boot) / 1000000u;
+    if (t_boot >= 20u)   /* (a slow start, named: what a load costs on this Move) */
+        fprintf(stderr, "engine: slot %d: %s took %u ms to start%s\n", s + 1, sl->fw.id, (unsigned)t_boot,
+                apart ? " (started off the engine's thread)" : "");
     run_ids_sync();
     return 0;
 }
@@ -2322,7 +2441,8 @@ static void do_deferred(void)
     static int busy;   /* (an action that renders ahead (slot_snap) runs render_block, which comes back here: the
                         * actions it adds are this loop's, after the one under way) */
     int k;
-    if (busy)
+    if (busy || g_booting)   /* (a start under way, blocks rendered meanwhile: no load, unload, state or project's
+                              * firmware may touch a slot; they are kept, for the loop's next turn) */
         return;
     busy = 1;
     for (k = 0; k < g_ndefer; k++) {
@@ -6020,6 +6140,7 @@ static void housekeeping(uint32_t now)
                 char line[1400], tj[1024];
                 int m = 0;
                 last_split = now;
+                snprintf(line, sizeof line, " no firmware");   /* (none on: the line was never written, and printed) */
                 for (s = 0; s < NSLOT; s++)
                     if (SL[s].on)
                         m += snprintf(line + m, sizeof line - (size_t)m, " slot%d %s %u/%u us%s%s", s + 1, SL[s].fw.id,
@@ -6042,6 +6163,7 @@ static void *engine_main(void *arg)
     thread_setup("rfm1-engine", -1, PRIO_ENGINE);
     wasm_rt_init();
     rthr_start();   /* (the slots' render threads: README "Threads") */
+    boot_start();   /* (and the one the firmwares start on) */
     while (g_run) {
         const uint32_t now = now_ms();
         int k = 0;
@@ -6224,6 +6346,7 @@ static void *engine_main(void *arg)
         fm1link_stop(now_ms());
         do_deferred();
         rthr_stop();
+        boot_stop();
         for (s = 0; s < NSLOT; s++)
             slot_unload(s, 1);
         raw_flush();
@@ -6250,6 +6373,7 @@ int engine_start(const engine_cfg_t *cfg)
         const char *e = getenv("RFM14_TEST_BOOT_MS");
         g_test_boot_ms = e ? (uint32_t)atoi(e) : 0;
         g_no_preroll = getenv("RFM14_NO_PREROLL") && *getenv("RFM14_NO_PREROLL") == '1';
+        g_no_boot_thread = getenv("RFM14_NO_BOOT_THREAD") && *getenv("RFM14_NO_BOOT_THREAD") == '1';
 #ifdef RFM14_TEST_BUILD
         if (getenv("RFM14_TEST_MEM_MS") && atoi(getenv("RFM14_TEST_MEM_MS")) > 0)   /* (tests/states_e2e.sh) */
             g_mem_autosave_ms = (uint32_t)atoi(getenv("RFM14_TEST_MEM_MS"));

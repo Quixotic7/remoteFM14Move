@@ -662,6 +662,13 @@ owner's Move: FIZZ in slot 1 and SLOOP 3 in slot 3, the engine thread at 94 %, ~
   engine waits, and by the engine only between blocks: each firmware gets the same calls in the same order as on one
   thread, so its sound is the same bytes (tests/threads_e2e.sh replays each slot offline and compares). A block now
   costs the slowest slot plus the mix, not the sum. `--threads 0`: the old way, every slot on the engine's thread.
+- **A firmware starts on a thread of its own** (`rfm1-boot`, normal priority, made once): its start-up code
+  (`fw_create_from`, `fw_boot`: `_initialize`, `rfm1_init`), up to ~0.8 s on the Move. Meanwhile the engine's thread
+  renders the other slots, the kit and the loops, with the ring as full as a start always had it (~80 ms). The slot is
+  empty (`on` 0) until it has started, so nothing else reads its `fw_t`; the core's loads, unloads, states and
+  projects wait in `do_deferred` (`g_booting`), and so do the Move's and the page's input. A snapshot is put back on the
+  engine's thread. On the engine's thread as before: `--threads 0`, and an object from before the threads (below) that
+  shares the one lock, or whose own lock a playing slot uses (the same object there): a block could wait for the start.
 - **The runtime per thread.** wasm2c 1.0.32 keeps its trap state in process globals: the jump buffer a trap longjmps
   to, the unwind target, and `wasm_rt_call_stack_depth`, which every wasm function increments and decrements.
   `tools/w2c_mt.sh` patches the host's copy of the runtime (every substitution checked): the trap state is

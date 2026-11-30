@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Found by the QA on the owner's Move (2026-11-29, docs/DEVICE-QA-2026-11-29.md; rfm1cs 84d6f9c).** A slow firmware's
+start no longer cuts the sound: Tonitor's own start-up code takes about 0.8 s there, and it ran on the engine's thread
+(262 late blocks; EVILGENIUS 7, ChoralRoot 2). It runs on a thread of its own now (README "Threads"); the other slots,
+the kit and the loops play on. The Move's controls wait for it, as before. The log names a start of 20 ms or more. The
+battery is "--" until the Move reports it (it said 0%), the Exit row no longer says "Exit?" while another setting is
+edited, and the first "blocks" line no longer prints memory that was never set. tests/dl_e2e.sh: starts held 800 ms, 0
+late blocks (about 750 on the engine's thread).
+
 **The Mixer and Routing (the owner's, 2026-11-29; rfm1cs e83e5dd).** Play and Shift + Play work in both, with Play's
 light. The Mixer's jog steps through Level, Pan and Send 1-3, as their pads. Routing's screen shows the Kit; its pad is
 under the firmwares (column 3), and the MIDI routes' Out pad is the bottom right one. fx_e2e and mroute_e2e press them.

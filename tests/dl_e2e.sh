@@ -254,9 +254,10 @@ stop
 fi
 
 # ---------------------------------------------------------------- phase C: loads while another firmware plays
-late_run() {   # late_run ENV: Felucca plays in slot 1 while slot 2 loads ChoralRoot, AMB-1, ChoralRoot; the late blocks
+late_run() {   # late_run BOOT_MS ENV..: Felucca plays in slot 1 while slot 2 loads ChoralRoot, AMB-1, ChoralRoot; the late blocks
     rm -f "$ROOT/move/library.rmvl"
-    start RFM14_TEST_BOOT_MS=40 "$1"
+    _ms=$1; shift
+    start RFM14_TEST_BOOT_MS=$_ms "$@"
     cmd "note 84 110" "note 88 110" "note 91 110"; sleep 0.5
     for id in choralroot amb choralroot; do
         n=$(field boot1); post "{\"slot\":1,\"id\":\"$id\"}" >/dev/null
@@ -268,11 +269,24 @@ late_run() {   # late_run ENV: Felucca plays in slot 1 while slot 2 loads Choral
     stop
 }
 if phase C; then
-late_run RFM14_NO_PREROLL=1; control=$LATE
-late_run RFM14_NO_PREROLL=0
+late_run 40 RFM14_NO_PREROLL=1 RFM14_NO_BOOT_THREAD=1; control=$LATE
+late_run 40 RFM14_NO_PREROLL=0 RFM14_NO_BOOT_THREAD=1
 [ "$LATE" = 0 ] && [ "$control" -gt 0 ] \
-    && ok "3 loads into slot 2 while Felucca plays in slot 1, each start held 40 ms (RFM14_TEST_BOOT_MS, a slow Move): 0 late blocks (without the ring filled first: $control)" \
+    && ok "3 loads into slot 2 while Felucca plays in slot 1, each start held 40 ms (RFM14_TEST_BOOT_MS, a slow Move) on the engine's thread: 0 late blocks (without the ring filled first: $control)" \
     || bad "late blocks during loads: $LATE (without the preroll: $control)"
+# (the owner's Move, 2026-11-29: Tonitor's start cut the sound for 0.75 s; a start now has a thread of its own)
+late_run 800 RFM14_NO_BOOT_THREAD=1; control=$LATE
+late_run 800 RFM14_NO_BOOT_THREAD=0
+[ "$LATE" = 0 ] && [ "$control" -gt 100 ] && grep -q "started off the engine's thread" "$LOG" \
+    && ok "each start held 800 ms: 0 late blocks, the starts on their own thread (on the engine's: $control)" \
+    || bad "late blocks during 800 ms starts: $LATE (on the engine's thread: $control); $(grep -c "started off the engine's thread" "$LOG") off it"
+fi
+
+# (the first "blocks" line of a start, before any firmware runs, printed memory that was never set: the Move's log)
+if phase C; then
+    n=$(grep -c "^engine: blocks .*(avg/max of 2902)," "$LOG"); b=$(grep "^engine: blocks " "$LOG" | grep -vcE '\(avg/max of 2902\),( no firmware| slot[123] )')
+    [ "$n" -gt 0 ] && [ "$b" = 0 ] && ok "the log's $n \"blocks\" lines: each names its slots, or no firmware" \
+        || bad "the \"blocks\" lines: $n, $b of them odd: $(grep "^engine: blocks " "$LOG" | grep -vE 'of 2902\),( no firmware| slot[123] )' | head -1 | cut -c1-120)"
 fi
 
 # ---------------------------------------------------------------- phase D: the firmwares' log lines
