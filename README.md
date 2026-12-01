@@ -1103,7 +1103,7 @@ whichever app was installed last (`.remotefm1-update-last`), RemoteFM1 or anothe
 | `tests/tkdemo/` | the takeover's test firmware (FM1VST's tkdemo, `wants: tk1`; the `.rfm1` kept in git) |
 | `tools/rfm1info.c`, `tools/fwrun.c` | an `.rfm1`'s manifest and checks; a compiled firmware run offline (rfm1_run's run, or a replay) |
 | `third_party/abletonmoveremote` | Move Remote, branch `in-process` (its embedding hooks: the audio source, the input sink, USB-A) |
-| `third_party/rfm1cs-abletonmove` | rfm1cs-abletonmove 0.7.0 (9851ff9, branch `takeover`) |
+| `third_party/rfm1cs-abletonmove` | rfm1cs-abletonmove 0.17.0 |
 | `third_party/RemoteFM1` | RemoteFM1 at 32d03d6, branch `slow-link` (its `web/site`: the page; libremotefm1 for the FM-1 on USB-A) |
 | `docker/Dockerfile` | the build and test image (debian bookworm, the Move's toolchain, wabt 1.0.32) |
 

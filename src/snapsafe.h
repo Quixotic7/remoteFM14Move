@@ -11,23 +11,31 @@ static const snapsafe_t SNAPSAFE[] = {
     { "02a4444e5907fb91825cfb6aa8fdfeaecc2ddfeb53a59ab5d71fa524d0129ce0", 8, 12 },   /* mvsynth2-1.3.rfm1 */
     { "0370cbf8a175d0327e275bd1e83e75a92e2c11212b3ce261dea92936cb4a4df4", 8, 12 },   /* x0x-1.3.rfm1 */
     { "04b10e04b09f517071271bf0de3439069b06c83035c64c3e84d7857ee9617469", 8, 12 },   /* tekstuur-2.0.rfm1 */
+    { "04d74495167dc74f172abcd2e7d04796649fbb7f4cbad4fce2f6dc8ffa368420", 8, 4 },   /* perf1-1.1.0.rfm1 */
     { "0543eb551bb54c7bb90a51ca8a9b6bbdbe07aded1a6914fd86f870b701031c1c", 8, 4 },   /* fomni-0.4.1.rfm1 */
     { "0562007d3116b19f63bdad03cfc53b8e0b963629ea661ebf2ed4848902e9dcd0", 8, 4 },   /* fomni-0.5.rfm1 */
+    { "083beb082895273e01e31725a73ed6701fbff6ad425de199c55e49b29c51ba93", 8, 4 },   /* after_images-3.10.rfm1 */
     { "08dabc4ad05c6db5ac27264497180dd2ce3d83c2ad6d49b007d1ac2b52aedcdc", 8, 4 },   /* morse-0.6.rfm1 */
+    { "0990bb96b87962964e0f265da0fc0881a9de48bb274bbcb891dc48b3546584be", 8, 12 },   /* mvance-3.2.0.rfm1 */
     { "09f3830d04d2e7290333a2715f6e7844d339ba0dc7e29266db4a2c270be1c197", 8, 12 },   /* mvance-2.7.1.rfm1 */
+    { "09f487be35a5da2b05a873fd755554a68845409357153b128d5391077fe3e289", 8, 4 },   /* mumble-0.1.1.rfm1 */
     { "0b1f232c1e3a67113923caf2e3f81a564908d718eb0c064c8db92745e7a7201d", 8, 4 },   /* niagaradrift-0.3.rfm1 */
     { "125a66e476de4c19f03d1ab94d3b8760924b9a85fe3b2410790d7f4cd5980393", 8, 4 },   /* viscera-2.6.0.rfm1 */
     { "14f2befb256582ea01b3c38388645c358a8c0af3dc1d56dbf24851788029e1e4", 8, 12 },   /* grimm-2.0.2.rfm1 */
+    { "1752f7de3335ea681ff070b0b31c76a7646ae5c52806fa3940d3d205e7173983", 8, 4 },   /* ruido-0.8.0.rfm1 */
     { "176af4831a1ecea7fafa8bd68ce7ba4451b5530118fb812a2185b5c43ad20943", 8, 4 },   /* fartmachine-1.1.0.rfm1 */
+    { "179896ef206e7e0b6bf9f4faebc652814cbd33ed9be5cd2d66235785dca7a64f", 8, 4 },   /* penumbra-1.13.rfm1 */
     { "17ecd1f42d40a3021d2d544998ab9388f27e488d9f7c2c01c6ca5eee2b2cb7e9", 8, 4 },   /* quartz-0.10.rfm1 */
     { "1b847ad53c6886d03f90151f0f8e1177731fee2b9e8b74a9e8813ed0b90048da", 8, 4 },   /* fizz-0.13.0.rfm1 */
     { "1db3e8f9bec459638582bc955c4c60dc88b1d0426299b376f0318d8e04dd59bb", 8, 12 },   /* fmel1-1.3.rfm1 */
     { "1dd7f20abdb65c7b627f2e2050ae828b04349dff40ff818c9cbbe6e0de741f8e", 8, 12 },   /* sidou-2.0.0.rfm1 */
     { "1f0e998aed248bbcd777b8e5ebebc99db9a7ac1fc08c30b9e2d3e4724e8b7419", 8, 12 },   /* fmkick-0.5.1.rfm1 */
+    { "1ff67ad53cb79ee592eb350657547b3baede184fa2d162d250e55b1590c08efa", 8, 12 },   /* nyma-1.0.rfm1 */
     { "21e06d1fd3698955b4ade5d21aeb72928336ea98f6cbfcf2e6173c9f104277a2", 8, 12 },   /* matryoshka-1.24.1.rfm1 */
     { "22331fdc510ca5dc6d068e1d11b57878b58d2594bd38401a7142999057fe0dda", 8, 4 },   /* h1-0.3.0.rfm1 */
     { "23f483c1873ef144854ca420882fd25f3fbe9d168e4ec04c4cf41115221fd286", 8, 4 },   /* quartz-0.6.rfm1 */
     { "248e2567fa6ea45188ccdc58528d437eadb5e517ed72a2a77e358a6d45cfb13a", 8, 4 },   /* fmini-2.6.0.rfm1 */
+    { "2535fe03e96d3dde9bf89921b1c9323485c05d6e9e955b05bd66f679b0051f62", 8, 4 },   /* noeulim-1.0.rfm1 */
     { "2622c5a3f52b628ae822586108af4c154f7b592f78a608727255cadcc3d6ee76", 8, 4 },   /* kris_jangle-0.14.rfm1 */
     { "265cb3ef80212715dd93d5d2e01cba9c4b1c44e47ee0520b779d16a4b6e41bf7", 8, 4 },   /* pingos1-1.0.1.rfm1 */
     { "2673b9232c567cafced7984fcff3a215597ab8cc923518521b4323baea3606c6", 8, 4 },   /* mightyarp-1.5.rfm1 */
@@ -40,11 +48,15 @@ static const snapsafe_t SNAPSAFE[] = {
     { "2ce7d23b54d0d52108fa42ffcee1cd3314cc9cecb3a2962e229d1827490aa756", 8, 4 },   /* loom-0.18.2.rfm1 */
     { "2d78ad7e52a5823f80a619468300fe0af494c01d3f9badce8aca065955ced03c", 8, 12 },   /* orgigs-1.1.rfm1 */
     { "2dc924909534c841c15a19468338b46ef4be420709c7231971ef49684804e014", 8, 4 },   /* clipper-1.3.1.rfm1 */
+    { "2edfa145e4a7e54d98245f54124539140a1f3916cba039401fd80b5f8d9ef204", 8, 12 },   /* sidou-2.0.1.rfm1 */
     { "3040c99416ed985f8751f364f89a8ce6715cf783a0a2281c0d23e7f139859a6a", 8, 4 },   /* ghoulbox-2.4.rfm1 */
+    { "30b541568731e3667aea4b120c76d3db0e6522fc327de5e6aeabf1a8be7bfa13", 8, 4 },   /* ravel-1.48.0.rfm1 */
     { "322dd407d2ed4ab2dcae3b330fbe1460ae89bccd8ccd729fecd1f9d8effb6919", 8, 4 },   /* dub-1.4.3.rfm1 */
+    { "324ecbed79f17f85f3ca3f19df5a954c06199f4ed1a870e6187b43b423535e89", 8, 4 },   /* freitakt-1.0.1.rfm1 */
     { "326d9a9835c9c62dc7425eb26ae3a1b00c2818c19cabb039a20ad86556b874c3", 8, 4 },   /* mope1-0.5.0.rfm1 */
     { "3460b5569be72634b659e4f984cff1378e48915a37cb297fc32144ce62bee8bd", 8, 12 },   /* rupture-2.0.14.rfm1 */
     { "372a4cd371ece32165be962dd5cd1a02e113feea3fe9282518831f9f919a1ff3", 8, 4 },   /* dungeontracker-1.5.rfm1 */
+    { "397d4a0beb82317842cf765289a95ec422131c18d49ac14f948dabc0fe649eb8", 8, 4 },   /* frasil-3.4.1.rfm1 */
     { "3a0f897e9cf78cf34a1e82a73d924ab6bd07bc831dd05f2c7b9eaf527e6a8676", 8, 12 },   /* aurora-0.8.0.rfm1 */
     { "3a8f4ea4da743ca9fa7ebc7fc870ad16931177b1c0ca7fe3116b78d68f586766", 8, 12 },   /* golf-1.0.rfm1 */
     { "3ad5d7a7719904ee18dc36d9d7bc08e653e81cd2e99561801cafeae38ccfcd10", 8, 4 },   /* coralflower-0.7.1.rfm1 */
@@ -52,6 +64,8 @@ static const snapsafe_t SNAPSAFE[] = {
     { "3bc3023fcaf6c061d38acb1dd36577d5304ba038f95a74190372f7fc22ee21df", 8, 4 },   /* carnacos-0.9.6.rfm1 */
     { "3c9caf0ec5391ad4bb5ae294da7356ebfbd79684bc16770a9822e5967b6c3afa", 8, 4 },   /* chimeravocal-0.8.0.rfm1 */
     { "3cb7dd1540a97b4f355193320f64b747f39bc76d226a76708034f32eb7067841", 0, 4 },   /* tkdemo-1.0.rfm1 */
+    { "3e094d691bb50142d52e4fd655b5ffcf715c428a54ac2de7be94a732009d54dc", 8, 4 },   /* karma-3.1.6.rfm1 */
+    { "3e408641095ef7305af3eb94a2c16c72edf65542edd7dc173cfcd3d6f7623866", 8, 4 },   /* loom-0.20.1.rfm1 */
     { "3ed8f87e60b2b1b00bd5a0efc4dedccf8eee58dfd545f2fbcbeb34c0ff6a11b7", 8, 4 },   /* speak37-1.0.rfm1 */
     { "3ee8c1b4ae4693ea8bec2c56a51cac84a362be99f5232ebcce1ac146721f8605", 8, 12 },   /* cultbox-1.2.rfm1 */
     { "3f4561e5f1448077d9121a50c30297e7dec903cf1a45cb2949fb8ddcd6e8d598", 8, 12 },   /* etch-1.88.rfm1 */
@@ -60,10 +74,13 @@ static const snapsafe_t SNAPSAFE[] = {
     { "41fa595ac1709419aa064a1304144e44d324cf2216440419804781dd933df05a", 8, 12 },   /* fmkick-0.5.1.rfm1 */
     { "44d8325987d6617c5b36a83c53e73707d2035f02d9e59dc91f317d6e276b40cf", 8, 4 },   /* csfm1-0.18.5.rfm1 */
     { "489345ddb2037f4e7e36bf8c41491a7cdbc9cebf1efc5bfae047e4fc19483899", 8, 4 },   /* guitchordi-0.1.0-beta.1.rfm1 */
+    { "4adc11e8e98c256de16f6ecf1560052bbce2f720dcfae531572e6c00fca8c287", 8, 4 },   /* burgerstudio-1.8.2-bs19.rfm1 */
     { "4b5f6ba72476ccc48b1bd90a8a9ce021eb5797ee4839cdf3763a9223b74d3068", 8, 4 },   /* niagaradrift-0.3.1.rfm1 */
+    { "4b7dc8a5bf6c78cb9731e5a0a2c1a10342ca3886b43673663d280bb634374f97", 8, 4 },   /* zodiac-1.0.0.rfm1 */
     { "4badb4ab13d7869a0974a8b0b2edb70ba3e0696dcc04669c1d861ea50bee4372", 8, 4 },   /* choralroot-0.46.1.rfm1 */
     { "4d46201cd31dfdbd6c9cea584b8b1d4c037aba69d4ef2c576c4dad313a1a5d26", 8, 4 },   /* choralroot-0.41.rfm1 */
     { "4d97e7ca4546fa91811720bdfed16ff342148c7fc3867befeaaaa5fdf13eda1c", 8, 4 },   /* carnacos-0.9.6.rfm1 */
+    { "4e543530295bdf6139879c7ce785c1a1c23978421d2b2845676df35aaa0624c0", 8, 12 },   /* grain_piano-1.5.rfm1 */
     { "4e7375d7e6848b6a5989b9e71ec36b22fb0d439a202b0ad3141c8d8759c11de4", 8, 4 },   /* fizz-0.12.0-beta.19.rfm1 */
     { "4f4d979c5aad355fbfb862dac22d0b84d28d72398a693754bf3d63b11b5cbe5f", 8, 4 },   /* golana-1.3.rfm1 */
     { "503176db2db1be886de30d5a69f3451175724a46f23cba4f504dcb3d3d497632", 8, 4 },   /* speak37-1.0.rfm1 */
@@ -72,8 +89,10 @@ static const snapsafe_t SNAPSAFE[] = {
     { "539d6d246884957e5fec8dcc09746fe598ad3b25cf49debeb724fdc07f701627", 8, 4 },   /* hyp1-1.5.54.rfm1 */
     { "54842a791d5b15abe713166a0130decec1ab925dd2f73ac47e406c6f2f81e954", 8, 4 },   /* orbit-1.0.0.rfm1 */
     { "55cb83f189304f4a604f4ecb49e4de86f932326a307fda6914fc004ee02926ac", 8, 12 },   /* bytemania-1.3.2.rfm1 */
+    { "563b47b12c718bd3d29158ccec255db9408ab57dc335c948fa9364198afe16fe", 8, 4 },   /* caravel-1.2.2.rfm1 */
     { "59700d353af7ec4affaa96d79c4f3580eca6865ce0b8570c9b28c4f22842a1a4", 8, 4 },   /* modularkoi-0.0.rfm1 */
     { "5a244532372459d27aa00899ce6d87d68f275fad86bebb15d539e2c9eb7332e2", 8, 4 },   /* loafbreaker-0.9.68.rfm1 */
+    { "5b5cd83f46cfc8409126a927681a8d23353badbd7080264983c8d0db8cb99b86", 8, 4 },   /* duell-1.3.7.rfm1 */
     { "5ce056b5b4cde183af9fcf5083394189c2721675c097c6c87cbc0af4a1f32468", 8, 12 },   /* arcticscream-2.1.4.rfm1 */
     { "5d8cd60fe8196b6bf28676ff586ebd5c31f4985e70fe225ea9abdef2decccfcd", 8, 4 },   /* dungeontracker-1.5.rfm1 */
     { "5db539a06e451b2573ede3e4a520bd8959827167d01e5d8b4ff8ec866a6cb8d0", 8, 4 },   /* penumbra-1.6.rfm1 */
@@ -83,34 +102,47 @@ static const snapsafe_t SNAPSAFE[] = {
     { "605b2dc9bfe4839e51b1681c78b2ee9c56e335ab7eda55169fc720db393ca764", 8, 12 },   /* glitch-2.0.2.rfm1 */
     { "612e1b26971d401f85c0906fe1aabae90fd0af2f741acb9f200bcfc0a91a90e9", 8, 12 },   /* fmel1-1.3.rfm1 */
     { "61dd1c4e37b4cc3fb4aae0c6d90a2c5ed8fb1fe301584ba0e66ed6bc237b210e", 8, 12 },   /* x0x-1.2.2.rfm1 */
+    { "62229a8ad28511ca8fa5a5382e40e41b432b7268fb28617a4391210d297f9040", 8, 4 },   /* fikhs-0.4.3.rfm1 */
     { "622ff423224774d143a89c16b98779d5f7e243e6cd284e84fd8d0e0769866742", 8, 4 },   /* duell-1.3.1.rfm1 */
     { "632c5a7d7742ea4c630da498efc36ec4ea108dc521fa8a1ff5bc38100c615a68", 8, 4 },   /* evilgenius-0.1.3.rfm1 */
+    { "637e04bcc292957ea73b5edccbcc038db6c59004fb7cd5bf52cb3bdd0a01040e", 8, 4 },   /* rand-1.1.0.rfm1 */
+    { "63f23472884772ca3053b6dcd8ed1af58c45cee9dd3572a28a7aeb8f758e0d9e", 8, 4 },   /* h1-0.4.0.rfm1 */
+    { "645cdffc2f004581e165efd99a64904b00c20502393eeb275e6bafc99bf8e889", 8, 12 },   /* sid-0.3.1.rfm1 */
     { "65ab49ff5946d00e400e02e79dd3c235c6b8659a7ea146df156cf85b327f4bbd", 8, 4 },   /* chordism-0.9.rfm1 */
     { "67442dedfae47236e4c716fe798dee71689edb71dfcac5ccf378aca76be0212c", 8, 4 },   /* samsara-1.0.0.rfm1 */
+    { "69863fd72afffde2301d4396fd682f83efa05a4fdaf8be31dbc5cfaff54f19df", 8, 12 },   /* six_machines-0.1.7.rfm1 */
     { "69e6231d5f82a3943e8d09d235b2cdcc4ab92b2e4b8622d321d7eb2e33ff46f3", 8, 12 },   /* orgigs-1.0.2.rfm1 */
     { "6b226e18ba54e16b891991bc499f69bc7ace894e3f1b657234ef2b41ee8517c0", 8, 4 },   /* stallion-1.1.rfm1 */
     { "6c00974b505196831b812fb15acbe111290240bee7b45fd0c10a172c2eca28e4", 8, 4 },   /* hawkchua-2.1.7.rfm1 */
     { "6cd4f1e8de02faa6fa9aae5b9054ec8b83683aeb01bdd1cf33416874c4a695a6", 8, 12 },   /* chipbox-1.5.5.rfm1 */
     { "6cf63557fecefbe1bd0a658269cbf457d612296ccbed6f64cb0c732cc406a275", 8, 12 },   /* smileyface-1.1.5.rfm1 */
     { "6de3e6d93a9970fa76554cd25a5e401c191f2c4195e93f9e600ff4d04fec0180", 8, 4 },   /* spellbox-0.3.rfm1 */
+    { "70042bca098ccb4e0301ee6f1a67af24144cff556d38d94312b97bb7b5a8ce1c", 8, 12 },   /* arcticscream-2.1.9.rfm1 */
+    { "7060fc75667df1794e3d87508c393d9b64f0dabf92c38ed1f0469eb06c3de3a2", 8, 12 },   /* obervave-3.5.5.rfm1 */
     { "70639a9e88f510b7e149fc7447da1bdefe43b3fcba602bff019f0203dc1f2b77", 8, 4 },   /* minitone-1.0.5.rfm1 */
+    { "7199ef1cd6b998575a5e27dc94c0b6920cbcc1fcf0a5289655428d85ad5b8eda", 8, 12 },   /* matryoshka-1.30.1.rfm1 */
     { "727a109d84093f46d1e1b92a36af4da68ae5f702c2da7eb6f81b37549f47a146", 8, 4 },   /* modelar-0.3.rfm1 */
     { "72dc23f3e9600efe642b9e41d35948a17bdac82187fb5d139e737fe25e6c26d3", 8, 4 },   /* choralroot-0.42.rfm1 */
     { "735705419c024123f655077fb6de4f95472984a0f962856e1902145994d6960c", 8, 4 },   /* berlinan-0.5.1.rfm1 */
     { "73ea53c65f316a5de9f291776665e95f108814803fbd2cd25ea694ecbeefe4e5", 8, 4 },   /* fmini-2.6.0.rfm1 */
+    { "7454b01c00bdc3bd708cabb37b63717e6d622e7a23f56ff551f95b04f6e3d76a", 8, 12 },   /* abyss-1.0.1.rfm1 */
     { "7491f6c3409abdac2643a91e4dd2f7ec210cbe2d168c1bc3cda10d2be261a460", 8, 12 },   /* melodee-1.6.1.rfm1 */
     { "767b62acbbb61a30d3dd251b408b771f911ca7f2e822280a2721863fa007c356", 8, 4 },   /* dx747-0.1.rfm1 */
     { "794794eaed75eda266812dc53261c30293fa491fafbb01364c90fa9b75d81dc0", 8, 12 },   /* sloop3-3.4.0.rfm1 */
+    { "79f016e552ea6e18e039bce440e98a1b49230b188eb8828ccaa642a47b095053", 8, 4 },   /* monsun-0.2.3.rfm1 */
     { "7bc98ccc7e12187c9e9ca0728e7443a8f88772406b27a9dab64e820da320b7f9", 8, 4 },   /* hyp1-1.5.54.rfm1 */
     { "7d73165fee5e5b9da961ebb96da8a964a41aec726354e90e2ae5d5c70f772862", 8, 12 },   /* s1vave-2.0.1.rfm1 */
+    { "7dabefed5b099be7666d992dc3312e9c9f22867715a809b814a4585d18b0a1c1", 8, 12 },   /* dog5-0.5.1.rfm1 */
     { "7e1dfb784611c1a930ac1ae39ed732299a49c07547f81f1a7ec64f75a7a3a58b", 8, 4 },   /* sloop-2.8.5.rfm1 */
     { "7fff26fdb8f96841c16398ca0ab1d64cb6edf3808fadcacca3aa4486de5da7f5", 8, 4 },   /* vector37-0.3.2.rfm1 */
     { "80f7ad84c1bd8737ba64d5cda110021dc2452e539533197fb16e2ae784fd8111", 8, 4 },   /* ruido-0.7.2.rfm1 */
+    { "822e170d09f0413451e71120baa4cb728a8f0d5a44e150a1d4058e5829201500", 8, 4 },   /* cardbox-0.4.rfm1 */
     { "8264bd8b3aaaf8839d9592393aa737d20db2ed371ce8c0a911bbaf9a60cd4806", 8, 4 },   /* perf1-0.17.0.rfm1 */
     { "82a39c12839ac72d8c76b486d29bd98fa8773da46ac528b94ce16a02cfd1eadb", 8, 12 },   /* obervave-3.5.2.rfm1 */
     { "82ec2e2ad256604e0af7c6fbe8913d3509fc81a9890995b987592432919fe84e", 8, 4 },   /* sidj-1.5.1.rfm1 */
     { "845a60c917a293f712d20b693d09a0c6109277757230fb631bf6cc372edf6217", 8, 12 },   /* tekstuur-2.0.rfm1 */
     { "84d3adee34011ef2dd8228f8ff7a57a54581e696a9b23a8fad15af0ede9b618e", 8, 4 },   /* kris_jangle-0.15.rfm1 */
+    { "84fac2c0e09fcb777d8eee9a2cdb7c6b81ea4d3570ee555294aa7d2c8ddc1abf", 8, 4 },   /* bass_something_2-0.9.4.rfm1 */
     { "88ad69dc04b65752bd176bdadec72119003f5223ad790d7ada5d8c4e3cbad1cd", 8, 4 },   /* hortator-1.0.1.rfm1 */
     { "8a5014a6dbb556774efe0faac6ed46c7da2cc2d8c257723d027364b491242936", 8, 4 },   /* amb-1.3.2.rfm1 */
     { "8b2340e688b0ec639c18221c03a841fc6e10941e3ab2c5644cfcc624dbafd573", 8, 4 },   /* choralroot-0.44.rfm1 */
@@ -120,30 +152,42 @@ static const snapsafe_t SNAPSAFE[] = {
     { "92ad91022eb601307580b42a6f1eb43e6e47ceb30216da08769612374cbc0100", 8, 4 },   /* fartmachine-1.1.0.rfm1 */
     { "95d8e3f292a8c31befbc3f98c64998c10a544caa7d6500aea60f11969e658511", 8, 4 },   /* modularkoi-0.1.rfm1 */
     { "95ee39842a6a48be6767bb7f066b658263b9d8726d12e5c1d4c8271fdec4fe76", 8, 12 },   /* tonitor-0.55.rfm1 */
+    { "9627c0a74b057e44bdf6b0cadbc988589aef4cfe2088fda4865b2418080ddce3", 8, 4 },   /* loafbreaker-0.9.99.rfm1 */
     { "971ccf466df7e1bdf47e5dd34d09d2d626112d530399cce7c5180a8aca960790", 8, 4 },   /* minitone-1.0.5.rfm1 */
     { "974948f62b5196be1976afbf47a28ceb8e8a00acfdce89e34c1b4c451b6c83ca", 8, 4 },   /* pigeon-0.4.1.rfm1 */
     { "98b70b6feca1f1117d8b0900dc3c31c52648a1353aaf322bf1c1a26f6a5be693", 8, 12 },   /* sidou-1.20.0.rfm1 */
+    { "9a5b8d7f1fb84adac6ca53f5b3e55b5f2a6f1dce55259f3e8b14ae9c1eb56659", 8, 4 },   /* elixir-1.5.4.rfm1 */
     { "9b27c074ae976a041b9f91bebe90d5f41661e7e412dd96133f5fee71ccaf3a3b", 8, 12 },   /* sid1-1.0.1.rfm1 */
+    { "9ded9866a1cfc113aabe2447dfd1d8ccb1158dd8425236720e00af036b4d1ed7", 8, 12 },   /* mutabledreams-2.4.rfm1 */
     { "9eb5956bf56297540182973a2d9c5a849663796fa18bd0b115f316d2ec0ea553", 8, 4 },   /* pond-0.1.2.rfm1 */
+    { "9f3395d5d76785aa2d321667d2e46c23eff8545f6a5bdf6cc124226dce786af4", 8, 4 },   /* ghoulbox-2.4.1.rfm1 */
     { "9f677611109af4be093e21e342b1f7b81b5ddb37f0427af2b9d50a1cf09362b4", 8, 4 },   /* mightyarp-1.5.rfm1 */
+    { "9fd4f3e271037e0331fa90d1384c6b2bb5343474418023db089911bc0c1629f4", 8, 4 },   /* pingos1-1.0.2.rfm1 */
     { "a0bbfefd6ae06bccee894aede8b968437adb565170701267c45744295d9aefb5", 8, 4 },   /* ctl-1.0.3.rfm1 */
     { "a1ba1711a868e2658385d547213bb1c686079b82212310565fac005d843d9417", 8, 4 },   /* berlinan-0.5.1.rfm1 */
     { "a5c3fea9be40bcbe6fdd150e106193acfe43d480d36e7522dea4cfce373e8c4c", 8, 4 },   /* zen1-1.2.rfm1 */
     { "a91a7305355c5eb5ffe25981abf1a591bfd612c3748dfae8227cb7b738301fe3", 8, 4 },   /* frasil-3.3.1.rfm1 */
     { "a9f696bf56ee4df239732b03a1f9a51996631489b0a2cf4197c2d727649c4a8e", 8, 4 },   /* fimba-0.7.0.rfm1 */
     { "ab32f4af9c00ed77f73ca4decca744cd31181f1eaafd56e806f2b31be77210f8", 8, 4 },   /* amenity-2.1.1.rfm1 */
+    { "ac394c3c11e6e45c31bf374cd91c2f40bcde6a9d8cc1f167281fd29e4927673e", 8, 4 },   /* felucca-1.8.4.rfm1 */
     { "ae0914a4d2b22b40fa6e1d85e69e747fbad67db28beffedb51b92ea1c141847f", 8, 4 },   /* karma-3.1.5.rfm1 */
     { "ae3b23f908f121b89d75dcef10a812cde4d1042c283849308029ba93e2c0c7b9", 8, 12 },   /* sid1-1.0.1.rfm1 */
     { "ae90bf75b85e9774ba3d2b094ab997fa41168efaee1e06597b5432aaf726ba1d", 8, 4 },   /* chimeravocal-0.9.0.rfm1 */
+    { "afa8c65b6266cff73094e198fc5f7daef0fa6c4f331271a249a2514583e7e531", 8, 12 },   /* bourdon-0.38.rfm1 */
     { "b007da6a5549051520eef6dfde49df9c6ea18cb22ddd47ff79c7e395209b160b", 8, 4 },   /* choralroot-0.43.rfm1 */
     { "b0286c98270061d89f59aaef4971d31edb0c41220292204a8693fdb8ce74a162", 8, 4 },   /* hadal1-1.0.1.rfm1 */
+    { "b03e3bba23ca9cec59486e2e331df8c848bbb87db0fc44491b7526a98cfcadbc", 8, 12 },   /* problem6-1.6.rfm1 */
+    { "b0ec8bc438dacfed345bc98b1fc55b850fea95c78b506b36e98a359688a81466", 8, 4 },   /* dub-1.5.0.rfm1 */
     { "b349982ffaae0b7d4164c5a23b3f6c863feb3454b4d2800e032be5736f9f5e46", 8, 4 },   /* a22-0.1.0.rfm1 */
     { "b4b5836b9ee1ff6e6a10773688e4411b2e9f72206a64b22f0c36b914777029f5", 8, 12 },   /* jamesos-1.0b.rfm1 */
     { "b790c47766b054cc39796c2fee7ec9719f0b25002f7b9c1bb33e059e4846ae49", 8, 12 },   /* sid-0.3.rfm1 */
     { "b8d4431e890e1a4977159de051d4176de8c3c4c1eff6f30c6ac4695f603357bb", 8, 12 },   /* fmav1-0.6.4.rfm1 */
+    { "b94ce46057784a6c41cf4849675ac2ef49094d98286ac0a9c6df347f47e8819b", 8, 12 },   /* rupture-2.1.0.rfm1 */
+    { "b9919ab9a45a48e508da5ac5c63de4669da2f4c42f95eb44c247a051d9466752", 8, 12 },   /* stranger_synth-0.9.0.rfm1 */
     { "b9e527e1c0dbf2fd6b3ac179f9c882d5d50dd38346f5a3d17b6c81b282f8cff8", 8, 4 },   /* loom-0.16.3.rfm1 */
     { "bca9aab8ce8fb818a441b2182de9fb41d07bf34b42558ec59cb1c309bcb2d62b", 8, 4 },   /* csfm1-0.20.0.rfm1 */
     { "bcf3deea2e89ec1ef946427ca88bea310e7d8645a3da51f9ff83168a0d9dc675", 8, 4 },   /* choralroot-0.46.rfm1 */
+    { "bd88dbf3d1e3f5bbc3032d90307bc53167e24293c07d4679cfd2c86a72477416", 8, 12 },   /* chord_run-2.6.rfm1 */
     { "bdb6ea7efbd8f1e35a3db0c65d24c313a1d1c76be9001dfb5ec3e1877a1e6d1b", 8, 4 },   /* ruido-0.7.1.rfm1 */
     { "bf145d01db8a041ba8c1a2a1750826fa9ded901fbbdc7c87990b5d0babe720ef", 8, 4 },   /* mpyre-1.0.3.rfm1 */
     { "bf48cec7e486570daa01145475ca891acf4d5f6fa04a88d7d44c441a309aa2ca", 8, 4 },   /* caravel-1.1.0.rfm1 */
@@ -168,9 +212,12 @@ static const snapsafe_t SNAPSAFE[] = {
     { "d116593a411a5b43350f792cbf1478a3e9e4ab167a8b6ba642789533f3806378", 8, 12 },   /* drumlab-0.1.3-beta.rfm1 */
     { "d13ad130e7fde814a821b8d5eb2df07d945780c8fc5c3189452db0b86dba9a9d", 8, 4 },   /* jiant-10.26.rfm1 */
     { "d1f4f30b78b15c70c9388af5c9ab79f2dfabf307887561b5df13aa125dcbc792", 8, 4 },   /* stallion-1.1.rfm1 */
+    { "d26b23f5ecb9e38a60f635999632b3a7822d22dc5da974f27bbbd8c278ec3bbe", 8, 12 },   /* orgigs-1.5.rfm1 */
+    { "d288ef6b0400f6b3ecef71f3209d0389a3753427f172d09a9ac803ca88a93de9", 8, 4 },   /* gabberkix-1.1.0.rfm1 */
     { "d3a634d704a62a4e35f2680a3553b658b7457d64a2b3932cd80b6a109de81ea6", 8, 4 },   /* mope1-0.4.1.rfm1 */
     { "d44e7f4cb0f836c5597cf9255a4f116ae640a3b7f117bacd15aeeabc388cc93e", 8, 4 },   /* trapstationos-1.1.0.2.rfm1 */
     { "d4fd46bcbc59bc1df7820b519c42e95425115af0728f4c0432483bb72241061c", 8, 4 },   /* zen1-1.2.rfm1 */
+    { "d5ce235210a364f9440544ec90c38c11179aa4bb0cad9fa1b1618d44e8267eaf", 8, 12 },   /* obscuraline-1.0.rfm1 */
     { "d6e96ac176cde899c7d406319afeae9a4c5f202e41ce5a3b0d400415e7acf05e", 8, 12 },   /* golf-1.0.rfm1 */
     { "d7e9245c34bbbdb1f0784d51aea91e4885cab178dcc5d19dfd1230c1880c8ce2", 8, 4 },   /* morse-0.8.rfm1 */
     { "d815e3aaf5b4a926917f6c0420ab63b6b1ef9f87720636a7971ef5e7134f4758", 8, 12 },   /* sloop3-3.4.0.rfm1 */
@@ -180,13 +227,20 @@ static const snapsafe_t SNAPSAFE[] = {
     { "dbc2fd498f2f337f69cff653f9deb0d463c3d3be7d0b9e5327ffdd2bf3f80dfd", 8, 4 },   /* viscera-2.9.2.rfm1 */
     { "dc3e44e6b81e22f81ffb427c7d0168f48c1a3c70377abfcb690821daede4865c", 8, 4 },   /* perf1-0.17.0.rfm1 */
     { "dceb7a2132c6fb993cc9291c089bbfcf6316001ff6317068ea55fab070163650", 8, 12 },   /* matryoshka-1.18.1.rfm1 */
+    { "de516fc1892ebbdd26035584cfff1f7d6ac7ee817cded4d302fa682fdc43f46a", 8, 12 },   /* mvsynth2-1.6.rfm1 */
     { "df28fbebf06c1014492ef6191c9cf0a130898e0f1488e3f1ce1486bfded22d22", 8, 12 },   /* cultbox-1.2.rfm1 */
     { "e10d1e6c8c666b7c11a4c6f7c827e20a9e897d7098c47543b96b15c2c266d03d", 8, 4 },   /* fmlarynx-0.4.2.rfm1 */
     { "e208f8a623f774134718d43374273c66b08dc3cda12358ee83a41301d82805bf", 8, 4 },   /* ghoulbox-2.4.rfm1 */
+    { "e2801b9f6fb4b61ccda023e2c0ac4b00f7da3aaa9ef84d15583ec71317e2fa7c", 8, 4 },   /* a22-0.7.2.rfm1 */
     { "e37ac1af179a29c1445a4c876d134e4f37d6b4a6b4cde2661282c5e5857d9247", 8, 4 },   /* felucca-1.8.2.rfm1 */
+    { "e41ec737e6ea56c1e7d1ec0275ee916adc7ea80cf96f0d367c034da753f575db", 8, 12 },   /* tessera-3.7.6.rfm1 */
     { "e43a2424b19dda8829f20ccc47b45a0815d0f47bad4fcd49d712fb9fef669cd7", 8, 4 },   /* sy1-0.4.0.rfm1 */
+    { "e7406e2307091eb7fb84fa79e2a888c699fada56e37325b3f812dab83eb86866", 8, 12 },   /* fm1again-1.0.7.rfm1 */
     { "e7bbfb787c78d4799c726b6150efe3ed3f36c8ae07b1aa27d3ee982564a394b0", 8, 4 },   /* loom-0.16.2.rfm1 */
+    { "e852a99bac60303484f907e3901eaa34b190e00fe3c0eb75cceb331c0ca76d5a", 8, 12 },   /* collapse-0.5.0.rfm1 */
     { "e8da05b81b5a77f70717fac718ddfdc3447c8ecdba3975e2c23667765d039c2b", 8, 4 },   /* sloop-2.8.5.rfm1 */
+    { "e942ba8e699e8644c7164947f63ce481059d317a5db9a9babb7b7e6daf092254", 8, 12 },   /* baile-0.3.rfm1 */
+    { "e9879bf41e2c03d713736591596ebc4e8493fe7161fefe692939ae10df81a984", 8, 12 },   /* offworld-0.5.0.rfm1 */
     { "eb4b86ed57532fe816bd0f30a952660893fb3200a7dc7b80ef998aa0d28522c7", 8, 4 },   /* remotefm1-0.3.6.rfm1 */
     { "ec70d0751975260fdef7321d6140dc2e366222a833cbe7bcaf112d1fa74ef845", 8, 4 },   /* fimba-0.7.0.rfm1 */
     { "ede12f6d5dddc92d8884de291d36ed7d84ebc12b3284c20f62fe09b5906f27c0", 8, 4 },   /* karma-3.1.4.rfm1 */
@@ -194,20 +248,27 @@ static const snapsafe_t SNAPSAFE[] = {
     { "eed0c3db84aac82d2ca669f75ec5059f6add56808db85beca9e0421a8e7bdc7c", 8, 4 },   /* yehnah-0.2.0.rfm1 */
     { "ef1ca2f8dcdcc7620dd70300b8ee08b39afd0bb4837758b1aaacb73e86585a4a", 8, 4 },   /* sidj-1.5.1.rfm1 */
     { "f13aa8ceba36bd6f27cfbc579cc27d5cb713d5e3606f518b6250e816454393f6", 8, 4 },   /* rainbow-1.1.5-rb.rfm1 */
+    { "f1db3c27dcd07aad049a250d8de73861672151ef1f71cddf6494832482628a6e", 8, 12 },   /* volna-1.1.rfm1 */
     { "f295058e7d6d472f8d5c34b5c5d08e8e615a8ac771e9a664014e773a56dcac8c", 8, 4 },   /* mnm1-1.0.1.rfm1 */
     { "f3118bd1747ee7ed04b93715e136720d3ecae6ed1b35befc5ff58c5943aa70b0", 8, 4 },   /* loafbreaker-0.9.73.rfm1 */
+    { "f35b2b3715d158b13155f84f0b884c68e4b8a8a97fd7a26dd7cebaebe740afd7", 8, 4 },   /* chimeravocal-1.1.1.rfm1 */
     { "f4fff8ee45d60fa30d0d66396819fd9b41ecd07f7d7f591b3db0c234c50cbb27", 8, 4 },   /* mpyre-1.0.3.rfm1 */
     { "f51fd9abb6b62cf2791aa65367ad8134580709ce9a600aadda167b53dec15129", 8, 4 },   /* orbit-1.0.0.rfm1 */
     { "f558f84cd2f62bbeb9e2e9b843b207e176161b2bd86d3724c832769e2f80af4b", 8, 12 },   /* tessera-3.6.1.rfm1 */
     { "f5dbfd0a3158cd41a7c7a7968b965ebe02920c4d456a8f205d2f8fef486fc92e", 8, 12 },   /* arcticscream-2.1.1.rfm1 */
     { "f602d6127688fcb8eb5c99c98a0126ec50fe36b74e670623726eb6db5091f106", 8, 4 },   /* sy1-1.0.0.rfm1 */
+    { "f66744063ceb22ba06bede32ec0d78a985a98b88739068507bf5f2b1a2d55d95", 8, 12 },   /* bytemania-1.3.3.rfm1 */
+    { "f6db5f6c161a377528d62e7ced6d7562e886ebe7641d6ac7c47c2663cc65e40d", 8, 4 },   /* quartz-0.11.rfm1 */
     { "f78143d285367cb3683f96249c6f8a45167b24bb6a850cfb3032cc6db13fca3c", 8, 4 },   /* choralroot-0.40.rfm1 */
     { "f7bc97c92cf06378252a5582dd0f19d1ba617ed35e98321c5221d4e9dc983721", 8, 4 },   /* quantumgammawave-4.1.0.rfm1 */
+    { "f7fbf6d12481cde78ebca6e4b18148ca0dea70581d7434b9b73051d0de8624fe", 8, 4 },   /* ba55-0.3.0.rfm1 */
     { "f888bb81469e05779bb0383565073ae0c7bf7959ab8ec0f1c64a4ca5ac0da25e", 8, 4 },   /* obssynth-0.2.0.rfm1 */
     { "f8a3659f24dfa37e733f2e6354f8dccd64e8ce5a6ef2b4e4870ac42078b5d028", 8, 12 },   /* grimm-2.0.2.rfm1 */
     { "f9919ad46930578d273ceb9f3ffde55d56690bed08e75f3c95826d3847b6cfff", 8, 12 },   /* melodee-1.6.1.rfm1 */
     { "fa866372269400056c17dff09826ff62136a2b904232ba55eecf04fa71a87e7a", 8, 12 },   /* jamesos-1.0b.rfm1 */
+    { "fa9fb956af19f2b33c185d769955c35fc6be311946281d65b8b140eff7ecb9e0", 8, 4 },   /* skiff-2.7.2.rfm1 */
     { "fbb27413c061480f5f1b25da57c150ae659b99df43ec75d995dc303e14f49ddb", 8, 4 },   /* trax-0.9.5.rfm1 */
+    { "fcf26a2c0346595db9e005fc6757f16d700b4b1bdf8435e3dca662f6f049d35f", 8, 4 },   /* crt4-1.0.0.rfm1 */
     { "ff0f88acb4b21eb815161170dcfb27f8ac2ec1dbdfb64fa41728bbc535ca21de", 8, 4 },   /* remotefm1-0.4.0.rfm1 */
     { "ffec9463d99907c96cb2cbb1bf623a4f8a76c367f48c6976421801353021f4cd", 8, 4 },   /* nachtfahrt-1.0.2.rfm1 */
 };

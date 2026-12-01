@@ -91,7 +91,7 @@
 
 int mr_plat_main(int argc, char **argv);
 
-#define VERSION "0.7.0-dev"
+#define VERSION "0.7.0"
 
 int main(int argc, char **argv)
 {

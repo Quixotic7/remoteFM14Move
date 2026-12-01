@@ -1,6 +1,72 @@
 # Changes
 
-## Unreleased
+## 0.7.0 (2026-11-30)
+
+**The Looper: audio loops on Track 4.** Tap Track 4 round Mixer, Routing, Kit, Looper (or hold Track 4 + pad 4).
+
+- **The grid:** pad columns 1-4 are four lanes, each with its own colour, and the rows are eight scenes (Up / Down).
+  Column 8 plays a whole scene. Tap a loop and it starts on the bar; double tap to stop it, or to start it at once.
+- **Recording:** press Sample, then a pad. Recording starts on the next bar and ends on a bar, and the loop plays
+  straight away. A press slightly after the bar still counts for it. Record what you play, one track, the kit, the
+  input, the whole mix, the other loops, or whatever the pads played last.
+- **Step Looper** (Shift + step 4, the cylinder; Track 4 held + step 4 in the FM-1 layout): four step keys for each
+  lane, over any view. Key 1 records, plays and overdubs (hold: undo, then redo), key 2 stops (hold: clear), key 3
+  replaces, key 4 moves to the next empty slot. Press a key to see the lane's state and what each key does. While you
+  wait, record or overdub, a thin strip stays on the screen.
+- **Loops follow the tempo:** Warp with Repitch, or Grains and Beats, which keep the pitch. Also start, end, reverse,
+  pitch, level, pan and sends, with Count-in, input monitoring, Copy, Delete and Undo.
+- **Load your own:** click the jog to load a take, one of your samples or a Move Library sound. Loops are saved with
+  the project.
+
+**Schwung instruments on Tracks 1-3.** Play a Schwung instrument already installed on your Move in place of an FM-1
+firmware.
+
+- Double tap Track 1, 2 or 3 to open its list. With nothing picked, click the jog to switch between firmwares and
+  instruments (the list used last is remembered). Pick an instrument and click the jog to load it.
+- They work with the note layouts, sequencer, Mixer, routing, sampler, looper, States and projects. The jog turns their
+  knob pages. Hold a step and turn a knob to lock it there (Tracks 1-12; not presets, octave or hold, among others).
+- **Heavy instruments:** how much of the Move's processor each one uses has not been measured. One that uses more than
+  60% of a core for 2 seconds is taken out ("Too busy"), with its sound kept. Surge XT and Hera may be too heavy.
+- An instrument that crashes or hangs when it is tested is refused (MrHyde is one). Line In and the FM-1 test module
+  are not listed. Very large instruments show their first 128 settings. Instruments are loaded on the Move, not from
+  the web page.
+
+**Mixer and Routing**
+
+- Each track has a tall live meter, with its level marked beside it. Turning the volume knob does not move the meters.
+- The jog steps through Level, Pan and Send 1-3, as their pads do.
+- Play and Shift + Play work in both views.
+- Routing's screen shows the Kit. Its pad is under the firmwares, and Out is the bottom right pad.
+
+**Also new**
+
+- **Help on the page:** the **?** button shows help for what you are doing on the Move, and follows you.
+- **FM-1 layout:** the lower octave is now on the bottom two rows. Global settings' **Low Octave** (Bottom / Top)
+  brings the old order back.
+- **Warp** is one page, the same in the kit and the looper. Audio you load starts on Beats.
+- A kit pad's recording has its own **Source** (Input at first). After Sample, tap a pad to record until the next pad
+  or Sample, or hold it to record until you let go.
+- A saved kit remembers where its sounds came from, so Files opens there.
+- **States keep more:** 61 more of the catalog's newer firmware builds can save their full working memory.
+
+**Fixes**
+
+- Starting a slow firmware (Tonitor, for example) no longer interrupts the other tracks' sound.
+- Opening the web page no longer loads the firmware it last saw over one you just chose on the Move.
+- Opening States or Projects on the page no longer shows out-of-date information.
+- The battery shows "--" until the Move reports it (it showed 0%).
+
+**Before you update**
+
+- **Projects:** 0.6.0 and older cannot open projects saved by 0.7.0 (version 20). Older projects still open.
+- **Levels:** 100 is now 0 dB. Firmware and kit levels in older projects keep their numbers, so they play about 2 dB
+  louder.
+- **ChoralRoot 0.46:** while its own Move screens are hidden it can keep its own tempo, so loops recorded from it can
+  drift. A ChoralRoot update with the fix is not out yet.
+
+Uses rfm1cs-abletonmove 0.17.0.
+
+### Development log (newest first)
 
 **Schwung instruments on Tracks 1-3 (the owner's, 2026-11-29; docs/design/INSTRUMENTS-SPEC.md; README "Schwung
 instruments on Tracks 1-3").** A slot can hold one of the Schwung instruments already installed on the Move in place of
