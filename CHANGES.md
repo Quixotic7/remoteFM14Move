@@ -44,6 +44,8 @@ firmware.
 - **FM-1 layout:** the lower octave is now on the bottom two rows. Global settings' **Low Octave** (Bottom / Top)
   brings the old order back.
 - **Warp** is one page, the same in the kit and the looper. Audio you load starts on Beats.
+- **Sample in the Kit and Looper** now arms a recording: press Sample, then a pad. To open the sampler from any view,
+  hold Back and press Sample.
 - A kit pad's recording has its own **Source** (Input at first). After Sample, tap a pad to record until the next pad
   or Sample, or hold it to record until you let go.
 - A saved kit remembers where its sounds came from, so Files opens there.

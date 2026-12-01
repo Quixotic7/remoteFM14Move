@@ -1499,7 +1499,9 @@ navigator.requestMIDIAccess({ sysex: true }).then((a) => {
     ok(await untilApi(async () => (await slotId(2)) === "amb", 30000), `then it loads into slot 3 (${await slotId(2)})`);
     ok(await until(`document.getElementById("mv-browse").hidden && document.querySelector('.mv-chip[data-slot="2"]:not(.empty)') && /AMB/.test(document.querySelector('.mv-chip[data-slot="2"] .mv-nm').textContent)`, 10000, "chip 3"),
       "the browser closed; chip 3 names AMB-1");
-    ok((await api("catalog")).firmwares.find((f) => f.id === "amb").installed === "1.3.2", "the catalog says AMB-1 1.3.2 is installed");
+    // (the version the test catalog lists, whatever the site has today: it is built from the site's own)
+    const ambListed = cat.firmwares.find((f) => f.id === "amb").version, ambHere = (await api("catalog")).firmwares.find((f) => f.id === "amb").installed;
+    ok(/^\d/.test(ambListed) && ambHere === ambListed, `the catalog says AMB-1 ${ambListed} is installed (${ambHere})`);
     // the settings sheet's Firmware page: the same browser, for the playing slot (here slot 3, AMB-1): a tap on Ripple
     // (not installed) downloads it and loads it there
     await altDigit(3);
